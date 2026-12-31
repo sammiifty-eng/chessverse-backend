@@ -856,6 +856,133 @@ app.get('/api/admin/audit-logs', requireAuth, requireAdmin, async (req, res) => 
   }
 });
 
+// Helper: resolve UID + playerKey from either targetUid or username
+async function resolveTargetIdentity(targetUid, username) {
+  let uid = String(targetUid || '').trim();
+  let playerKey = normalizeUsername(username || '');
+  if (!uid && playerKey) {
+    const doc = await db.collection('players').doc(playerKey).get();
+    if (doc.exists && doc.data()?.uid) uid = String(doc.data().uid);
+  }
+  if (uid && !playerKey) {
+    playerKey = (await resolvePlayerKey(uid)) || '';
+  }
+  return { uid, playerKey };
+}
+
+// Helper: force-disconnect any active Socket.IO sessions for a banned/deleted user
+function disconnectUserSockets(uid, message = 'Account suspended by Admin.') {
+  const uSet = activeSocketsByUid.get(uid);
+  if (!uSet) return;
+  for (const sid of Array.from(uSet)) {
+    const sock = io.sockets.sockets.get(sid);
+    if (sock) {
+      try {
+        sock.emit('error:msg', { message });
+        sock.disconnect(true);
+      } catch (e) {}
+    }
+  }
+  activeSocketsByUid.delete(uid);
+}
+
+// Admin: Ban (disable) user account safely (reversible)
+app.post('/api/admin/user/ban', requireAuth, requireAdmin, async (req, res) => {
+  const schema = z.object({
+    targetUid: z.string().min(6).max(128).optional(),
+    username: z.string().min(3).max(24).optional(),
+    reason: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.targetUid && !parsed.data.username)) {
+    return res.status(400).json({ error: 'Provide targetUid or username.' });
+  }
+  try {
+    const { uid, playerKey } = await resolveTargetIdentity(parsed.data.targetUid, parsed.data.username);
+    if (!uid) return res.status(404).json({ error: 'User not found.' });
+    if (uid === req.user.uid) return res.status(400).json({ error: 'You cannot ban your own admin account.' });
+    const targetUser = await fbAuth.getUser(uid);
+    if (targetUser.customClaims && targetUser.customClaims.admin === true) {
+      return res.status(403).json({ error: 'Cannot ban another admin account.' });
+    }
+    const reason = sanitizeText(parsed.data.reason || 'Banned by Admin', 200);
+    await fbAuth.updateUser(uid, { disabled: true });
+    await fbAuth.revokeRefreshTokens(uid);
+    if (playerKey) {
+      await db.collection('players').doc(playerKey).set(
+        { banned: true, banReason: reason, bannedAt: new Date().toISOString(), bannedBy: req.user.uid },
+        { merge: true }
+      );
+    }
+    disconnectUserSockets(uid, 'Your account has been banned by Admin.');
+    await writeAudit('admin_user_ban', req.user.uid, { targetUid: uid, username: playerKey, reason });
+    return res.json({ ok: true, uid, username: playerKey, banned: true });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to ban user account.' });
+  }
+});
+
+// Admin: Unban (re-enable) user account
+app.post('/api/admin/user/unban', requireAuth, requireAdmin, async (req, res) => {
+  const schema = z.object({
+    targetUid: z.string().min(6).max(128).optional(),
+    username: z.string().min(3).max(24).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.targetUid && !parsed.data.username)) {
+    return res.status(400).json({ error: 'Provide targetUid or username.' });
+  }
+  try {
+    const { uid, playerKey } = await resolveTargetIdentity(parsed.data.targetUid, parsed.data.username);
+    if (!uid) return res.status(404).json({ error: 'User not found.' });
+    await fbAuth.updateUser(uid, { disabled: false });
+    if (playerKey) {
+      await db.collection('players').doc(playerKey).set(
+        { banned: false, banReason: null, unbannedAt: new Date().toISOString(), unbannedBy: req.user.uid },
+        { merge: true }
+      );
+    }
+    await writeAudit('admin_user_unban', req.user.uid, { targetUid: uid, username: playerKey });
+    return res.json({ ok: true, uid, username: playerKey, banned: false });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to unban user account.' });
+  }
+});
+
+// Admin: Permanently delete user account (requires confirm: true; protects self & other admins)
+app.delete('/api/admin/user', requireAuth, requireAdmin, async (req, res) => {
+  const schema = z.object({
+    targetUid: z.string().min(6).max(128).optional(),
+    username: z.string().min(3).max(24).optional(),
+    reason: z.string().max(200).optional(),
+    confirm: z.literal(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.targetUid && !parsed.data.username)) {
+    return res.status(400).json({ error: 'Provide targetUid or username and confirm: true.' });
+  }
+  try {
+    const { uid, playerKey } = await resolveTargetIdentity(parsed.data.targetUid, parsed.data.username);
+    if (!uid) return res.status(404).json({ error: 'User not found.' });
+    if (uid === req.user.uid) return res.status(400).json({ error: 'You cannot delete your own admin account.' });
+    const targetUser = await fbAuth.getUser(uid);
+    if (targetUser.customClaims && targetUser.customClaims.admin === true) {
+      return res.status(403).json({ error: 'Cannot delete another admin account.' });
+    }
+    const reason = sanitizeText(parsed.data.reason || 'Deleted by Admin', 200);
+    disconnectUserSockets(uid, 'Your account has been permanently deleted by Admin.');
+    await Promise.allSettled([
+      db.collection('pro_memberships').doc(uid).delete(),
+      playerKey ? db.collection('players').doc(playerKey).delete() : Promise.resolve(),
+    ]);
+    await fbAuth.deleteUser(uid);
+    await writeAudit('admin_user_delete', req.user.uid, { targetUid: uid, username: playerKey, reason });
+    return res.json({ ok: true, deletedUid: uid, deletedUsername: playerKey });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to delete user account.' });
+  }
+});
+
 // Unknown API route + global error handler (never leak stack traces or HTML)
 app.use('/api', (req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 app.use((err, req, res, next) => {

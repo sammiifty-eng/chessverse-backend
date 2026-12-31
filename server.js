@@ -68,23 +68,240 @@ function isOriginAllowed(origin, allowedList) {
   return allowedList.includes(String(origin).trim());
 }
 
-// Authoritative shop item catalog (never trust client-submitted prices)
-const SHOP_CATALOG = Object.freeze({
-  board_obsidian: { price: 250, type: 'board' },
-  board_marble: { price: 400, type: 'board' },
-  board_emerald: { price: 500, type: 'board' },
-  pieces_gold: { price: 350, type: 'pieces' },
-  pieces_crystal: { price: 600, type: 'pieces' },
-  theme_midnight: { price: 300, type: 'theme' },
-  avatar_crown: { price: 450, type: 'avatar' },
-  avatar_sovereign: { price: 900, type: 'avatar' },
-});
+// Authoritative shop item catalog synced 1:1 with index.html (including Atelier 500 expansion)
+const BASE_SHOP_ITEMS = [
+  { id: 'b_ivory', cat: 'board', price: 350, proOnly: false },
+  { id: 'b_obsidian', cat: 'board', price: 500, proOnly: false },
+  { id: 'b_green', cat: 'board', price: 300, proOnly: false },
+  { id: 'b_midnight', cat: 'board', price: 850, proOnly: false },
+  { id: 'p_gold', cat: 'pieces', price: 650, proOnly: false },
+  { id: 'p_marble', cat: 'pieces', price: 550, proOnly: false },
+  { id: 'p_minimal', cat: 'pieces', price: 300, proOnly: false },
+  { id: 'p_obsidian', cat: 'pieces', price: 900, proOnly: false },
+  { id: 'e_chamber', cat: 'env3d', price: 700, proOnly: false },
+  { id: 'e_arena', cat: 'env3d', price: 800, proOnly: false },
+  { id: 'f_gold', cat: 'frame', price: 250, proOnly: false },
+  { id: 'f_sovereign', cat: 'frame', price: 1000, proOnly: false },
+  // VIP-exclusive piece styles
+  { id: 'pp_diamond', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_crimson', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_emerald', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_amethyst', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_rosegold', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_cyber', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_samurai', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_pharaoh', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_aurora', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_lava', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_celestial', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_jade', cat: 'pieces', price: 0, proOnly: true },
+  // VIP 2D+3D placement animations
+  { id: 'an_christmas', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_halloween', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_summer', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_winter', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_sakura', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_aurora_fx', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_lightning', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_gold_crown', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_eclipse', cat: 'anim', price: 0, proOnly: true },
+  { id: 'an_nebula', cat: 'anim', price: 0, proOnly: true },
+  // VIP boards
+  { id: 'bp_carrara', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_emerald', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_ruby', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_sapphire', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_copper', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_arctic', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_amethyst', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_rosequartz', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_cyber', cat: 'board', price: 0, proOnly: true },
+  { id: 'bp_jade', cat: 'board', price: 0, proOnly: true },
+  // Additional VIP piece styles
+  { id: 'pp_cobalt', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_ember', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_champagne', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_bloodmoon', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_bronze', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_opal', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_mirage', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_midem', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_sakura', cat: 'pieces', price: 0, proOnly: true },
+  { id: 'pp_titan', cat: 'pieces', price: 0, proOnly: true },
+  // VIP 3D arenas
+  { id: 'ep_sanctum', cat: 'env3d', price: 0, proOnly: true },
+  { id: 'ep_cathedral', cat: 'env3d', price: 0, proOnly: true },
+  { id: 'ep_vault', cat: 'env3d', price: 0, proOnly: true },
+  { id: 'ep_cyber', cat: 'env3d', price: 0, proOnly: true },
+  // VIP avatar frames
+  { id: 'fp_diamond', cat: 'frame', price: 0, proOnly: true },
+  { id: 'fp_crimson', cat: 'frame', price: 0, proOnly: true },
+  { id: 'fp_aurora', cat: 'frame', price: 0, proOnly: true },
+  { id: 'fp_obsgold', cat: 'frame', price: 0, proOnly: true },
+  // VIP click FX
+  { id: 'cfx_gold', cat: 'click_fx', price: 0, proOnly: true },
+  { id: 'cfx_sakura', cat: 'click_fx', price: 0, proOnly: true },
+  { id: 'cfx_cyber', cat: 'click_fx', price: 0, proOnly: true },
+  { id: 'cfx_crimson', cat: 'click_fx', price: 0, proOnly: true },
+  { id: 'cfx_aurora', cat: 'click_fx', price: 0, proOnly: true },
+  { id: 'cfx_frost', cat: 'click_fx', price: 0, proOnly: true },
+];
 
+const BETA2_SHOP_ITEMS = [
+  { id: "v2_p_royalgold", cat: "pieces", price: 1200, proOnly: false },
+  { id: "v2_p_diamond", cat: "pieces", price: 1500, proOnly: false },
+  { id: "v2_p_obsidian", cat: "pieces", price: 950, proOnly: false },
+  { id: "v2_p_platinum", cat: "pieces", price: 850, proOnly: false },
+  { id: "v2_p_emerald", cat: "pieces", price: 1100, proOnly: false },
+  { id: "v2_p_sapphire", cat: "pieces", price: 1050, proOnly: false },
+  { id: "v2_p_dragon", cat: "pieces", price: 1450, proOnly: false },
+  { id: "v2_p_imperial", cat: "pieces", price: 900, proOnly: false },
+  { id: "v2_p_marble", cat: "pieces", price: 750, proOnly: false },
+  { id: "v2_p_cyber", cat: "pieces", price: 1300, proOnly: false },
+  { id: "v2_p_solar", cat: "pieces", price: 1150, proOnly: false },
+  { id: "v2_p_frost", cat: "pieces", price: 980, proOnly: false },
+  { id: "v2_p_phantom", cat: "pieces", price: 680, proOnly: false },
+  { id: "v2_p_bronze", cat: "pieces", price: 720, proOnly: false },
+  { id: "v2_p_jadeemp", cat: "pieces", price: 1380, proOnly: false },
+  { id: "v2_p_crimson", cat: "pieces", price: 1220, proOnly: false },
+  { id: "v2_p_starlight", cat: "pieces", price: 890, proOnly: false },
+  { id: "v2_p_void", cat: "pieces", price: 1600, proOnly: false },
+  { id: "v2_b_gpalace", cat: "board", price: 1100, proOnly: false },
+  { id: "v2_b_galaxy", cat: "board", price: 1050, proOnly: false },
+  { id: "v2_b_cyberpunk", cat: "board", price: 980, proOnly: false },
+  { id: "v2_b_frozen", cat: "board", price: 880, proOnly: false },
+  { id: "v2_b_royalwood", cat: "board", price: 520, proOnly: false },
+  { id: "v2_b_diamondfl", cat: "board", price: 1250, proOnly: false },
+  { id: "v2_b_temple", cat: "board", price: 690, proOnly: false },
+  { id: "v2_b_egarden", cat: "board", price: 780, proOnly: false },
+  { id: "v2_b_solar", cat: "board", price: 940, proOnly: false },
+  { id: "v2_b_volcanic", cat: "board", price: 1020, proOnly: false },
+  { id: "v2_b_casino", cat: "board", price: 640, proOnly: false },
+  { id: "v2_b_celestial", cat: "board", price: 860, proOnly: false },
+  { id: "v2_b_bamboo", cat: "board", price: 580, proOnly: false },
+  { id: "v2_b_midnightv", cat: "board", price: 920, proOnly: false },
+  { id: "v2_e_castle", cat: "env3d", price: 1100, proOnly: false },
+  { id: "v2_e_space", cat: "env3d", price: 1450, proOnly: false },
+  { id: "v2_e_underwater", cat: "env3d", price: 1350, proOnly: false },
+  { id: "v2_e_futuristic", cat: "env3d", price: 1400, proOnly: false },
+  { id: "v2_e_ancient", cat: "env3d", price: 950, proOnly: false },
+  { id: "v2_e_fantasy", cat: "env3d", price: 1200, proOnly: false },
+  { id: "v2_e_dragon", cat: "env3d", price: 1650, proOnly: false },
+  { id: "v2_e_cloud", cat: "env3d", price: 1180, proOnly: false },
+  { id: "v2_e_sunken", cat: "env3d", price: 1260, proOnly: false },
+  { id: "v2_e_astral", cat: "env3d", price: 1750, proOnly: false },
+  { id: "v2_ab_gold", cat: "border", price: 650, proOnly: false },
+  { id: "v2_ab_diamond", cat: "border", price: 980, proOnly: false },
+  { id: "v2_ab_cyber", cat: "border", price: 890, proOnly: false },
+  { id: "v2_ab_crimson", cat: "border", price: 720, proOnly: false },
+  { id: "v2_ab_emerald", cat: "border", price: 690, proOnly: false },
+  { id: "v2_ab_galaxy", cat: "border", price: 1150, proOnly: false },
+  { id: "v2_ab_frost", cat: "border", price: 540, proOnly: false },
+  { id: "v2_ab_solar", cat: "border", price: 1080, proOnly: false },
+  { id: "v2_ab_void", cat: "border", price: 920, proOnly: false },
+  { id: "v2_ab_imperial", cat: "border", price: 1550, proOnly: false },
+  { id: "v2_np_gold", cat: "nameplate", price: 550, proOnly: false },
+  { id: "v2_np_diamond", cat: "nameplate", price: 780, proOnly: false },
+  { id: "v2_np_obsidian", cat: "nameplate", price: 690, proOnly: false },
+  { id: "v2_np_emerald", cat: "nameplate", price: 620, proOnly: false },
+  { id: "v2_np_cyber", cat: "nameplate", price: 820, proOnly: false },
+  { id: "v2_np_crimson", cat: "nameplate", price: 760, proOnly: false },
+  { id: "v2_np_galaxy", cat: "nameplate", price: 980, proOnly: false },
+  { id: "v2_np_marble", cat: "nameplate", price: 420, proOnly: false },
+  { id: "v2_np_solar", cat: "nameplate", price: 940, proOnly: false },
+  { id: "v2_np_frozen", cat: "nameplate", price: 650, proOnly: false },
+  { id: "v2_bd_crown", cat: "badge", price: 450, proOnly: false },
+  { id: "v2_bd_diamond", cat: "badge", price: 680, proOnly: false },
+  { id: "v2_bd_dragon", cat: "badge", price: 740, proOnly: false },
+  { id: "v2_bd_sun", cat: "badge", price: 890, proOnly: false },
+  { id: "v2_bd_cyber", cat: "badge", price: 520, proOnly: false },
+  { id: "v2_bd_emerald", cat: "badge", price: 480, proOnly: false },
+  { id: "v2_bd_crimson", cat: "badge", price: 590, proOnly: false },
+  { id: "v2_bd_frost", cat: "badge", price: 390, proOnly: false },
+  { id: "v2_bd_galaxy", cat: "badge", price: 960, proOnly: false },
+  { id: "v2_bd_titan", cat: "badge", price: 440, proOnly: false },
+  { id: "v2_vt_tactician", cat: "title", price: 480, proOnly: false },
+  { id: "v2_vt_sovereign", cat: "title", price: 950, proOnly: false },
+  { id: "v2_vt_blitz", cat: "title", price: 620, proOnly: false },
+  { id: "v2_vt_architect", cat: "title", price: 780, proOnly: false },
+  { id: "v2_vt_obsidian", cat: "title", price: 560, proOnly: false },
+  { id: "v2_vt_diamond", cat: "title", price: 1100, proOnly: false },
+  { id: "v2_vt_dragon", cat: "title", price: 690, proOnly: false },
+  { id: "v2_vt_galaxy", cat: "title", price: 520, proOnly: false },
+  { id: "v2_vt_cyber", cat: "title", price: 1200, proOnly: false },
+  { id: "v2_vt_immortal", cat: "title", price: 1500, proOnly: false },
+  { id: "v2_pe_gold", cat: "profile_fx", price: 750, proOnly: false },
+  { id: "v2_pe_aurora", cat: "profile_fx", price: 880, proOnly: false },
+  { id: "v2_pe_ember", cat: "profile_fx", price: 820, proOnly: false },
+  { id: "v2_pe_nebula", cat: "profile_fx", price: 1120, proOnly: false },
+  { id: "v2_pe_velvet", cat: "profile_fx", price: 960, proOnly: false },
+  { id: "v2_pe_diamond", cat: "profile_fx", price: 1280, proOnly: false },
+  { id: "v2_fx_goldmove", cat: "anim", price: 650, proOnly: false },
+  { id: "v2_fx_lightning", cat: "anim", price: 920, proOnly: false },
+  { id: "v2_fx_crystal", cat: "anim", price: 1250, proOnly: false },
+  { id: "v2_fx_royalvic", cat: "anim", price: 1100, proOnly: false },
+  { id: "v2_fx_legend", cat: "anim", price: 1450, proOnly: false },
+  { id: "v2_fx_solar", cat: "anim", price: 840, proOnly: false },
+  { id: "v2_fx_void", cat: "anim", price: 980, proOnly: false },
+  { id: "v2_fx_frost", cat: "anim", price: 720, proOnly: false },
+  { id: "v2_sp_classic", cat: "sound", price: 0, proOnly: false },
+  { id: "v2_sp_ivory", cat: "sound", price: 420, proOnly: false },
+  { id: "v2_sp_crystal", cat: "sound", price: 780, proOnly: false },
+  { id: "v2_sp_cyber", cat: "sound", price: 840, proOnly: false },
+  { id: "v2_sp_obsidian", cat: "sound", price: 620, proOnly: false },
+  { id: "v2_sp_imperial", cat: "sound", price: 960, proOnly: false },
+  { id: "v2_sp_dragon", cat: "sound", price: 1100, proOnly: false },
+  { id: "v2_sp_space", cat: "sound", price: 740, proOnly: false },
+  { id: "v21_sp_bamboo", cat: "sound", price: 540, proOnly: false },
+  { id: "v21_sp_piano", cat: "sound", price: 760, proOnly: false },
+  { id: "v21_sp_organ", cat: "sound", price: 1150, proOnly: false },
+  { id: "v21_sp_quantum", cat: "sound", price: 890, proOnly: false },
+  { id: "v21_sp_sand", cat: "sound", price: 480, proOnly: false },
+  { id: "v21_sp_ice", cat: "sound", price: 820, proOnly: false },
+  { id: "v21_sp_brass", cat: "sound", price: 980, proOnly: false },
+  { id: "v21_sp_vinyl", cat: "sound", price: 660, proOnly: false },
+  { id: "v2_f_emerald", cat: "frame", price: 460, proOnly: false },
+  { id: "v2_f_obsidian", cat: "frame", price: 680, proOnly: false },
+  { id: "v2_f_crimson", cat: "frame", price: 720, proOnly: false },
+  { id: "v2_f_diamond", cat: "frame", price: 880, proOnly: false }
+];
+
+const SHOP_CATALOG = (() => {
+  const map = {};
+  for (const item of BASE_SHOP_ITEMS) {
+    map[item.id] = { price: item.price, type: item.cat, proOnly: item.proOnly };
+  }
+  // Exact deterministic Atelier 500 expansion matching index.html
+  const targetCount = 500;
+  let total = BASE_SHOP_ITEMS.length;
+  let n = 1;
+  while (total < targetCount) {
+    const base = BASE_SHOP_ITEMS[(n * 7 + Math.floor(n / 5)) % BASE_SHOP_ITEMS.length];
+    if (!base) break;
+    const pro = n % 5 === 0;
+    const id = `atelier_500_${String(n).padStart(3, '0')}`;
+    map[id] = { price: pro ? 0 : 120 + ((n * 73) % 1480), type: base.cat, proOnly: pro };
+    total++;
+    n++;
+  }
+  // Exact Beta 2.0 additions synced 1:1 with index.html
+  for (const item of BETA2_SHOP_ITEMS) {
+    map[item.id] = { price: item.price, type: item.cat, proOnly: item.proOnly };
+  }
+  return Object.freeze(map);
+})();
+
+// Authoritative mission rewards synced 1:1 with index.html MISSIONS_DEF
 const MISSION_REWARDS = Object.freeze({
-  daily_win: { coins: 50, xp: 40 },
-  daily_puzzle: { coins: 35, xp: 30 },
-  play_3: { coins: 75, xp: 60 },
-  coach_lesson: { coins: 40, xp: 35 },
+  d_play1:  { cadence: 'daily',  coins: 15,  xp: 20,  proOnly: false },
+  d_win1:   { cadence: 'daily',  coins: 25,  xp: 35,  proOnly: false },
+  d_pz2:    { cadence: 'daily',  coins: 20,  xp: 30,  proOnly: false },
+  d_mate1:  { cadence: 'daily',  coins: 30,  xp: 40,  proOnly: false },
+  w_play5:  { cadence: 'weekly', coins: 60,  xp: 80,  proOnly: false },
+  w_win3:   { cadence: 'weekly', coins: 90,  xp: 120, proOnly: false },
+  p_daily1: { cadence: 'daily',  coins: 50,  xp: 60,  proOnly: true  },
+  p_puzzle: { cadence: 'daily',  coins: 45,  xp: 55,  proOnly: true  },
+  p_weekly: { cadence: 'weekly', coins: 120, xp: 150, proOnly: true  },
 });
 
 const CHAT_PROFANITY_PATTERNS = [
@@ -131,7 +348,9 @@ const { Chess } = require('chess.js');
 const { z } = require('zod');
 
 const PORT = Number(process.env.PORT || 8080);
-const DISCONNECT_GRACE_MS = Math.max(10000, Number(process.env.DISCONNECT_GRACE_MS || 20000));
+const DISCONNECT_GRACE_MS = Math.max(10000, Math.min(120000, Number(process.env.DISCONNECT_GRACE_MS || 20000)));
+const ROOM_TTL_MS = 10 * 60 * 1000;
+const FINISHED_GAME_TTL_MS = 5 * 60 * 1000;
 const ALLOWED_ORIGINS = String(
   process.env.ALLOWED_ORIGINS || 'https://chess-d8972.web.app,https://chess-d8972.firebaseapp.com'
 )
@@ -162,7 +381,12 @@ const fbAuth = admin.auth();
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  hsts: { maxAge: 31536000, includeSubDomains: true },
+  xContentTypeOptions: true,
+}));
 app.use(
   cors({
     origin(origin, cb) {
@@ -182,8 +406,10 @@ const generalLimiter = rateLimit({ windowMs: winMs, max: Number(process.env.RATE
 const ttsLimiter = rateLimit({ windowMs: winMs, max: Number(process.env.RATE_LIMIT_MAX_TTS || 12), standardHeaders: true, legacyHeaders: false, message: { error: 'Too many TTS requests. Please wait a moment.' } });
 const redeemLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: Number(process.env.RATE_LIMIT_MAX_REDEEM || 5), standardHeaders: true, legacyHeaders: false, message: { error: 'Too many redeem attempts. Please try again later.' } });
 const economyLimiter = rateLimit({ windowMs: winMs, max: 30, standardHeaders: true, legacyHeaders: false });
+const adminLimiter = rateLimit({ windowMs: winMs, max: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many admin requests.' } });
 
 app.use('/api/', generalLimiter);
+app.use('/api/admin/', adminLimiter);
 
 // Audit logging helper
 async function writeAudit(action, actorUid, details = {}) {
@@ -206,7 +432,9 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Missing Authorization Bearer token.' });
   }
   const token = hdr.slice(7).trim();
-  if (!token) return res.status(401).json({ error: 'Empty Bearer token.' });
+  if (!token || token.length < 32 || token.length > 4096 || token.split('.').length !== 3) {
+    return res.status(401).json({ error: 'Malformed authentication token.' });
+  }
   try {
     const decoded = await fbAuth.verifyIdToken(token, true);
     req.user = decoded;
@@ -401,6 +629,13 @@ app.post('/api/shop/purchase', requireAuth, economyLimiter, async (req, res) => 
   const itemId = String(req.body?.itemId || '').trim();
   const item = SHOP_CATALOG[itemId];
   if (!item) return res.status(400).json({ error: 'Unknown shop item.' });
+  if (item.proOnly && req.user.admin !== true) {
+    const proDoc = await db.collection('pro_memberships').doc(req.user.uid).get();
+    const pro = proDoc.exists ? proDoc.data() : null;
+    const expMs = pro?.proExpiresAt ? new Date(pro.proExpiresAt).getTime() : 0;
+    const isActivePro = pro && pro.isPro === true && (!expMs || expMs > Date.now());
+    if (!isActivePro) return res.status(403).json({ error: 'VIP membership required for this item.' });
+  }
 
   const playerKey = await resolvePlayerKey(req.user.uid);
   if (!playerKey) return res.status(404).json({ error: 'Player profile not found.' });
@@ -458,13 +693,25 @@ app.post('/api/missions/claim', requireAuth, economyLimiter, async (req, res) =>
   const playerKey = await resolvePlayerKey(req.user.uid);
   if (!playerKey) return res.status(404).json({ error: 'Player profile not found.' });
 
-  const dayKey = new Date().toISOString().slice(0, 10);
+  if (reward.proOnly && req.user.admin !== true) {
+    const proDoc = await db.collection('pro_memberships').doc(req.user.uid).get();
+    const pro = proDoc.exists ? proDoc.data() : null;
+    const expMs = pro?.proExpiresAt ? new Date(pro.proExpiresAt).getTime() : 0;
+    const isActivePro = pro && pro.isPro === true && (!expMs || expMs > Date.now());
+    if (!isActivePro) return res.status(403).json({ error: 'VIP membership required for this mission.' });
+  }
+
+  const now = new Date();
+  const dayKey = now.toISOString().slice(0, 10);
+  const weekNum = Math.ceil((((now - new Date(Date.UTC(now.getUTCFullYear(), 0, 1))) / 86400000) + new Date(Date.UTC(now.getUTCFullYear(), 0, 1)).getUTCDay() + 1) / 7);
+  const periodKey = reward.cadence === 'weekly' ? `${now.getUTCFullYear()}-W${String(weekNum).padStart(2, '0')}` : dayKey;
+
   try {
     const out = await db.runTransaction(async (tx) => {
       const ref = db.collection('players').doc(playerKey);
       const snap = await tx.get(ref);
       const data = snap.data() || {};
-      const claimed = data.claimedMissions?.[dayKey] || [];
+      const claimed = data.claimedMissions?.[periodKey] || [];
       if (claimed.includes(missionId)) throw new Error('ALREADY_CLAIMED');
       const coins = Math.max(0, Math.floor(Number(data.coins) || 0)) + reward.coins;
       const xp = Math.max(0, Math.floor(Number(data.xp) || 0)) + reward.xp;
@@ -475,16 +722,16 @@ app.post('/api/missions/claim', requireAuth, economyLimiter, async (req, res) =>
           coins,
           xp,
           level,
-          [`claimedMissions.${dayKey}`]: admin.firestore.FieldValue.arrayUnion(missionId),
-          updatedAt: new Date().toISOString(),
+          [`claimedMissions.${periodKey}`]: admin.firestore.FieldValue.arrayUnion(missionId),
+          updatedAt: now.toISOString(),
         },
         { merge: true }
       );
-      return { coins, xp, level, reward };
+      return { coins, xp, level, reward, periodKey };
     });
     return res.json({ ok: true, ...out });
   } catch (err) {
-    if (err.message === 'ALREADY_CLAIMED') return res.status(409).json({ error: 'Mission reward already claimed today.' });
+    if (err.message === 'ALREADY_CLAIMED') return res.status(409).json({ error: `Mission reward already claimed for this ${reward.cadence} period.` });
     return res.status(500).json({ error: 'Could not claim mission reward.' });
   }
 });
@@ -514,10 +761,14 @@ app.post('/api/admin/pro/grant', requireAuth, requireAdmin, async (req, res) => 
     source: 'admin-grant',
     updatedAt: nowIso,
   };
-  await db.collection('pro_memberships').doc(targetUid).set(payload, { merge: true });
-  if (playerKey) await db.collection('players').doc(playerKey).set(payload, { merge: true });
-  await writeAudit('admin_pro_grant', req.user.uid, { targetUid, days });
-  return res.json({ ok: true, membership: payload });
+  try {
+    await db.collection('pro_memberships').doc(targetUid).set(payload, { merge: true });
+    if (playerKey) await db.collection('players').doc(playerKey).set(payload, { merge: true });
+    await writeAudit('admin_pro_grant', req.user.uid, { targetUid, days });
+    return res.json({ ok: true, membership: payload });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to grant VIP membership.' });
+  }
 });
 
 app.post('/api/admin/pro/revoke', requireAuth, requireAdmin, async (req, res) => {
@@ -525,10 +776,14 @@ app.post('/api/admin/pro/revoke', requireAuth, requireAdmin, async (req, res) =>
   if (!targetUid) return res.status(400).json({ error: 'targetUid required.' });
   const nowIso = new Date().toISOString();
   const playerKey = await resolvePlayerKey(targetUid);
-  await db.collection('pro_memberships').doc(targetUid).set({ isPro: false, proExpiresAt: nowIso, updatedAt: nowIso }, { merge: true });
-  if (playerKey) await db.collection('players').doc(playerKey).set({ isPro: false, proExpiresAt: nowIso, updatedAt: nowIso }, { merge: true });
-  await writeAudit('admin_pro_revoke', req.user.uid, { targetUid });
-  return res.json({ ok: true });
+  try {
+    await db.collection('pro_memberships').doc(targetUid).set({ isPro: false, proExpiresAt: nowIso, updatedAt: nowIso }, { merge: true });
+    if (playerKey) await db.collection('players').doc(playerKey).set({ isPro: false, proExpiresAt: nowIso, updatedAt: nowIso }, { merge: true });
+    await writeAudit('admin_pro_revoke', req.user.uid, { targetUid });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to revoke VIP membership.' });
+  }
 });
 
 app.post('/api/admin/redeem-codes', requireAuth, requireAdmin, async (req, res) => {
@@ -541,52 +796,88 @@ app.post('/api/admin/redeem-codes', requireAuth, requireAdmin, async (req, res) 
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid redeem code definition.' });
   const code = parsed.data.code.toUpperCase();
-  await db.collection('redeem_codes').doc(code).set({
-    code,
-    days: parsed.data.days,
-    maxUses: parsed.data.maxUses,
-    usedCount: 0,
-    used: false,
-    disabled: false,
-    note: sanitizeText(parsed.data.note || '', 120),
-    redeemedUids: [],
-    createdBy: req.user.uid,
-    createdAt: new Date().toISOString(),
-  });
-  await writeAudit('admin_redeem_create', req.user.uid, { code, days: parsed.data.days, maxUses: parsed.data.maxUses });
-  return res.json({ ok: true, code });
+  try {
+    await db.collection('redeem_codes').doc(code).set({
+      code,
+      days: parsed.data.days,
+      maxUses: parsed.data.maxUses,
+      usedCount: 0,
+      used: false,
+      disabled: false,
+      note: sanitizeText(parsed.data.note || '', 120),
+      redeemedUids: [],
+      createdBy: req.user.uid,
+      createdAt: new Date().toISOString(),
+    });
+    await writeAudit('admin_redeem_create', req.user.uid, { code, days: parsed.data.days, maxUses: parsed.data.maxUses });
+    return res.json({ ok: true, code });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to create redeem code.' });
+  }
 });
 
 app.post('/api/admin/announcement', requireAuth, requireAdmin, async (req, res) => {
   const text = sanitizeText(req.body?.text || '', 500);
-  await db.collection('site_config').doc('announcement').set({
-    text,
-    updatedBy: req.user.uid,
-    updatedAt: new Date().toISOString(),
-  });
-  await writeAudit('admin_announcement', req.user.uid, { length: text.length });
-  return res.json({ ok: true, text });
+  try {
+    await db.collection('site_config').doc('announcement').set({
+      text,
+      message: text,
+      updatedBy: req.user.uid,
+      updatedAt: new Date().toISOString(),
+    });
+    await writeAudit('admin_announcement', req.user.uid, { length: text.length });
+    return res.json({ ok: true, text });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to update announcement.' });
+  }
 });
 
 app.post('/api/admin/chat/unlock', requireAuth, requireAdmin, async (req, res) => {
   const username = normalizeUsername(req.body?.username || '');
   if (!username) return res.status(400).json({ error: 'Valid username required.' });
-  await db.collection('players').doc(username).set(
-    { chatStrikes: 0, chatLockedUntil: null, chatLockReason: null, updatedAt: new Date().toISOString() },
-    { merge: true }
-  );
-  await writeAudit('admin_chat_unlock', req.user.uid, { username });
-  return res.json({ ok: true });
+  try {
+    await db.collection('players').doc(username).set(
+      { chatStrikes: 0, chatLockedUntil: null, chatLockReason: null, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+    await writeAudit('admin_chat_unlock', req.user.uid, { username });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to unlock player chat.' });
+  }
 });
 
 app.get('/api/admin/audit-logs', requireAuth, requireAdmin, async (req, res) => {
-  const snap = await db.collection('audit_logs').orderBy('createdAt', 'desc').limit(100).get();
-  return res.json({ logs: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  try {
+    const snap = await db.collection('audit_logs').orderBy('createdAt', 'desc').limit(100).get();
+    return res.json({ logs: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  } catch (err) {
+    return res.status(500).json({ error: 'Could not load audit logs.' });
+  }
+});
+
+// Unknown API route + global error handler (never leak stack traces or HTML)
+app.use('/api', (req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
+app.use((err, req, res, next) => {
+  if (err && err.message === 'CORS origin not allowed') {
+    return res.status(403).json({ error: 'Origin not allowed.' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Malformed JSON body.' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Payload too large.' });
+  }
+  console.error('[EXPRESS_ERR]', err && err.message ? err.message : err);
+  return res.status(500).json({ error: 'Internal server error.' });
 });
 
 // ---------------- 6. AUTHORITATIVE MULTIPLAYER (SOCKET.IO + CHESS.JS) ----------------
 const server = http.createServer(app);
 const io = new Server(server, {
+  maxHttpBufferSize: 16 * 1024, // 16KB cap per packet against payload DoS
+  pingTimeout: 15000,
+  pingInterval: 10000,
   cors: {
     origin(origin, cb) {
       if (isOriginAllowed(origin, ALLOWED_ORIGINS)) return cb(null, true);
@@ -595,12 +886,57 @@ const io = new Server(server, {
     credentials: true,
   },
 });
+const activeSocketsByUid = new Map();
+const MAX_SOCKETS_PER_UID = 4;
 
 // Active authoritative games kept in memory + persisted to Firestore
 const activeGames = new Map();
-const matchmakingQueues = new Map(); // tcLabel -> Array<{ socketId, uid, username, rating }>
+const matchmakingQueues = new Map(); // tcLabel -> Array<{ socketId, uid, playerKey, username, rating }>
+const privateRooms = new Map(); // code -> { code, tc, colorPref, host: { socketId, uid, playerKey, username, rating }, createdAtMs }
+
+function idxToAlg(sq) {
+  if (typeof sq === 'string' && /^[a-h][1-8]$/i.test(sq)) return sq.toLowerCase();
+  const n = Number(sq);
+  if (!Number.isInteger(n) || n < 0 || n > 63) return '';
+  const files = 'abcdefgh';
+  return files[n % 8] + (8 - Math.floor(n / 8));
+}
+
+function algToIdx(sq) {
+  if (typeof sq === 'number' && sq >= 0 && sq <= 63) return sq;
+  const s = String(sq || '').toLowerCase();
+  if (!/^[a-h][1-8]$/.test(s)) return -1;
+  const file = s.charCodeAt(0) - 97;
+  const rank = Number(s[1]);
+  return (8 - rank) * 8 + file;
+}
+
+function genRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) out += chars[crypto.randomInt(0, chars.length)];
+  return out;
+}
+
+function buildGameStatus(chess) {
+  if (chess.isCheckmate()) return { type: 'checkmate', check: true };
+  if (chess.isStalemate()) return { type: 'stalemate', check: false };
+  if (chess.isThreefoldRepetition()) return { type: 'repetition', check: chess.isCheck() };
+  if (chess.isInsufficientMaterial()) return { type: 'draw', check: false };
+  if (chess.isDraw()) return { type: 'draw', check: false };
+  return { type: 'ongoing', check: chess.isCheck() };
+}
+
+function emitMatchFoundToPair(g, whiteSock, blackSock) {
+  const base = serializeGame(g);
+  if (whiteSock) whiteSock.emit('match:found', { ...base, tc: g.tc.label, myColor: 'w', over: false });
+  if (blackSock) blackSock.emit('match:found', { ...base, tc: g.tc.label, myColor: 'b', over: false });
+}
 
 function serializeGame(g) {
+  const nowMs = Date.now();
+  const wDiscAt = g.disconnectedAtMs?.w || null;
+  const bDiscAt = g.disconnectedAtMs?.b || null;
   return {
     matchId: g.matchId,
     fen: g.chess.fen(),
@@ -616,7 +952,38 @@ function serializeGame(g) {
     reason: g.reason,
     drawOfferBy: g.drawOfferBy,
     lastMove: g.lastMove,
+    graceMs: DISCONNECT_GRACE_MS,
+    disconnected: {
+      w: wDiscAt ? { atMs: wDiscAt, remainingMs: Math.max(0, wDiscAt + DISCONNECT_GRACE_MS - nowMs) } : null,
+      b: bDiscAt ? { atMs: bDiscAt, remainingMs: Math.max(0, bDiscAt + DISCONNECT_GRACE_MS - nowMs) } : null,
+    },
   };
+}
+
+function findPlayerActiveGame(matchId, uid) {
+  const key = String(matchId || '').trim();
+  if (key && /^[A-Za-z0-9_-]{4,64}$/.test(key)) {
+    const exact = activeGames.get(key);
+    if (exact && (exact.whiteUid === uid || exact.blackUid === uid)) return exact;
+  }
+  for (const g of activeGames.values()) {
+    if (g.status === 'active' && (g.whiteUid === uid || g.blackUid === uid)) return g;
+  }
+  return null;
+}
+
+// Per-socket sliding-window rate limiter to stop event spam / DoS
+function allowSocketEvent(socket, bucket, limit = 15, windowMs = 5000) {
+  if (!socket._rl) socket._rl = new Map();
+  const now = Date.now();
+  const arr = (socket._rl.get(bucket) || []).filter((t) => now - t < windowMs);
+  if (arr.length >= limit) {
+    socket._rl.set(bucket, arr);
+    return false;
+  }
+  arr.push(now);
+  socket._rl.set(bucket, arr);
+  return true;
 }
 
 function deductClock(g, nowMs) {
@@ -634,18 +1001,17 @@ async function finishGame(g, winnerColor, reason) {
   g.status = 'ended';
   g.winner = winnerColor || null;
   g.reason = sanitizeText(reason, 64);
-  if (g.disconnectTimers.w) clearTimeout(g.disconnectTimers.w);
-  if (g.disconnectTimers.b) clearTimeout(g.disconnectTimers.b);
+  if (g.disconnectTimers.w) { clearTimeout(g.disconnectTimers.w); g.disconnectTimers.w = null; }
+  if (g.disconnectTimers.b) { clearTimeout(g.disconnectTimers.b); g.disconnectTimers.b = null; }
+  g.disconnectedAtMs = { w: null, b: null };
+  g.drawOfferBy = null;
 
+  let whiteDelta = 0;
+  let blackDelta = 0;
   const payload = serializeGame(g);
-  io.to(g.matchId).emit('game:ended', payload);
 
   // Authoritative Firestore persistence + Elo/XP/coin update for rated authenticated games
   try {
-    await db.collection('live_games').doc(g.matchId).set(
-      { ...payload, updatedAt: new Date().toISOString() },
-      { merge: true }
-    );
     if (g.whiteKey && g.blackKey && g.whiteUid && g.blackUid && g.whiteUid !== g.blackUid) {
       const scoreW = winnerColor === 'w' ? 1 : winnerColor === 'b' ? 0 : 0.5;
       await db.runTransaction(async (tx) => {
@@ -655,12 +1021,12 @@ async function finishGame(g, winnerColor, reason) {
         if (!wSnap.exists || !bSnap.exists) return;
         const w = wSnap.data() || {};
         const b = bSnap.data() || {};
-        const deltaW = computeEloDelta(w.rating, b.rating, scoreW);
-        const deltaB = computeEloDelta(b.rating, w.rating, 1 - scoreW);
+        whiteDelta = computeEloDelta(w.rating, b.rating, scoreW);
+        blackDelta = computeEloDelta(b.rating, w.rating, 1 - scoreW);
         const rewardW = scoreW === 1 ? 30 : scoreW === 0.5 ? 12 : 5;
         const rewardB = scoreW === 0 ? 30 : scoreW === 0.5 ? 12 : 5;
         tx.set(wRef, {
-          rating: Math.max(100, (Number(w.rating) || 800) + deltaW),
+          rating: Math.max(100, (Number(w.rating) || 800) + whiteDelta),
           wins: (Number(w.wins) || 0) + (scoreW === 1 ? 1 : 0),
           losses: (Number(w.losses) || 0) + (scoreW === 0 ? 1 : 0),
           draws: (Number(w.draws) || 0) + (scoreW === 0.5 ? 1 : 0),
@@ -668,7 +1034,7 @@ async function finishGame(g, winnerColor, reason) {
           xp: Math.max(0, (Number(w.xp) || 0) + (scoreW === 1 ? 40 : 15)),
         }, { merge: true });
         tx.set(bRef, {
-          rating: Math.max(100, (Number(b.rating) || 800) + deltaB),
+          rating: Math.max(100, (Number(b.rating) || 800) + blackDelta),
           wins: (Number(b.wins) || 0) + (scoreW === 0 ? 1 : 0),
           losses: (Number(b.losses) || 0) + (scoreW === 1 ? 1 : 0),
           draws: (Number(b.draws) || 0) + (scoreW === 0.5 ? 1 : 0),
@@ -677,10 +1043,45 @@ async function finishGame(g, winnerColor, reason) {
         }, { merge: true });
       });
     }
+    await db.collection('live_games').doc(g.matchId).set(
+      { ...payload, whiteDelta, blackDelta, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
   } catch (err) {
     console.error('[GAME_FINISH_ERR]', err.message);
   }
+
+  const endPayload = { ...payload, whiteDelta, blackDelta };
+  io.to(g.matchId).emit('game:ended', endPayload);
+  io.to(g.matchId).emit('match:ended', endPayload);
+
+  // Evict finished game from memory after TTL to prevent memory leaks
+  const cleanupTimer = setTimeout(() => {
+    const cur = activeGames.get(g.matchId);
+    if (cur && cur.status === 'ended') activeGames.delete(g.matchId);
+  }, FINISHED_GAME_TTL_MS);
+  if (cleanupTimer.unref) cleanupTimer.unref();
 }
+
+// Background sweep: authoritative clock timeout flagging + expired private room cleanup
+const _sweepTimer = setInterval(() => {
+  const nowMs = Date.now();
+  for (const [code, room] of privateRooms.entries()) {
+    if (nowMs - room.createdAtMs > ROOM_TTL_MS) privateRooms.delete(code);
+  }
+  for (const g of activeGames.values()) {
+    if (g.status !== 'active') continue;
+    const elapsed = nowMs - g.turnStartedAtMs;
+    if (g.chess.turn() === 'w' && g.whiteMs - elapsed <= 0) {
+      g.whiteMs = 0;
+      finishGame(g, 'b', 'timeout');
+    } else if (g.chess.turn() === 'b' && g.blackMs - elapsed <= 0) {
+      g.blackMs = 0;
+      finishGame(g, 'w', 'timeout');
+    }
+  }
+}, 1000);
+if (_sweepTimer.unref) _sweepTimer.unref();
 
 // Socket.IO auth middleware (verify Firebase ID token)
 io.use(async (socket, next) => {
@@ -702,92 +1103,108 @@ io.use(async (socket, next) => {
 });
 
 io.on('connection', (socket) => {
-  socket.on('queue:join', async (payload = {}) => {
-    const tc = parseTimeControl(payload.timeControl || '5+0');
-    if (!tc) return socket.emit('error:msg', { message: 'Invalid time control.' });
-    const q = matchmakingQueues.get(tc.label) || [];
-    if (q.some((p) => p.uid === socket.user.uid)) return;
-
-    const pSnap = socket.playerKey ? await db.collection('players').doc(socket.playerKey).get() : null;
-    const rating = Number(pSnap?.data()?.rating) || 800;
-
-    if (q.length > 0) {
-      const opp = q.shift();
-      matchmakingQueues.set(tc.label, q);
-      const matchId = 'cv_' + crypto.randomBytes(8).toString('hex');
-      const whiteFirst = crypto.randomInt(0, 2) === 0;
-      const g = {
-        matchId,
-        chess: new Chess(),
-        seq: 0,
-        tc,
-        whiteUid: whiteFirst ? opp.uid : socket.user.uid,
-        blackUid: whiteFirst ? socket.user.uid : opp.uid,
-        whiteKey: whiteFirst ? opp.playerKey : socket.playerKey,
-        blackKey: whiteFirst ? socket.playerKey : opp.playerKey,
-        whiteName: whiteFirst ? opp.username : socket.user.username,
-        blackName: whiteFirst ? socket.user.username : opp.username,
-        whiteRating: whiteFirst ? opp.rating : rating,
-        blackRating: whiteFirst ? rating : opp.rating,
-        whiteMs: tc.initialMs,
-        blackMs: tc.initialMs,
-        turnStartedAtMs: Date.now(),
-        status: 'active',
-        winner: null,
-        reason: null,
-        drawOfferBy: null,
-        lastMove: null,
-        disconnectTimers: { w: null, b: null },
-      };
-      activeGames.set(matchId, g);
+  const uidSet = activeSocketsByUid.get(socket.user.uid) || new Set();
+  if (uidSet.size >= MAX_SOCKETS_PER_UID) {
+    socket.emit('error:msg', { message: 'Too many active tabs/connections for this account.' });
+    socket.disconnect(true);
+    return;
+  }
+  uidSet.add(socket.id);
+  activeSocketsByUid.set(socket.user.uid, uidSet);
+  async function createAuthoritativeGame(p1, p2, tc, whiteFirst) {
+    const matchId = 'cv_' + crypto.randomBytes(8).toString('hex');
+    const g = {
+      matchId,
+      chess: new Chess(),
+      seq: 0,
+      tc,
+      whiteUid: whiteFirst ? p1.uid : p2.uid,
+      blackUid: whiteFirst ? p2.uid : p1.uid,
+      whiteKey: whiteFirst ? p1.playerKey : p2.playerKey,
+      blackKey: whiteFirst ? p2.playerKey : p1.playerKey,
+      whiteName: whiteFirst ? p1.username : p2.username,
+      blackName: whiteFirst ? p2.username : p1.username,
+      whiteRating: whiteFirst ? p1.rating : p2.rating,
+      blackRating: whiteFirst ? p2.rating : p1.rating,
+      whiteSocketId: whiteFirst ? p1.socketId : p2.socketId,
+      blackSocketId: whiteFirst ? p2.socketId : p1.socketId,
+      whiteMs: tc.initialMs,
+      blackMs: tc.initialMs,
+      turnStartedAtMs: Date.now(),
+      status: 'active',
+      winner: null,
+      reason: null,
+      drawOfferBy: null,
+      lastMove: null,
+      disconnectedAtMs: { w: null, b: null },
+      disconnectTimers: { w: null, b: null },
+    };
+    activeGames.set(matchId, g);
+    try {
       await db.collection('live_games').doc(matchId).set(serializeGame(g));
-      const oppSock = io.sockets.sockets.get(opp.socketId);
-      if (oppSock) oppSock.join(matchId);
-      socket.join(matchId);
-      io.to(matchId).emit('match:found', serializeGame(g));
-    } else {
-      q.push({ socketId: socket.id, uid: socket.user.uid, playerKey: socket.playerKey, username: socket.user.username, rating });
-      matchmakingQueues.set(tc.label, q);
-      socket.emit('queue:waiting', { timeControl: tc.label });
+    } catch (err) {
+      console.error('[GAME_CREATE_DB_ERR]', err.message);
     }
-  });
+    const whiteSock = io.sockets.sockets.get(whiteFirst ? p1.socketId : p2.socketId);
+    const blackSock = io.sockets.sockets.get(whiteFirst ? p2.socketId : p1.socketId);
+    if (whiteSock) whiteSock.join(matchId);
+    if (blackSock) blackSock.join(matchId);
+    emitMatchFoundToPair(g, whiteSock, blackSock);
+    return g;
+  }
 
-  socket.on('game:join', ({ matchId } = {}) => {
-    const g = activeGames.get(String(matchId || ''));
-    if (!g) return socket.emit('error:msg', { message: 'Game not found.' });
-    const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
-    if (!myColor) return socket.emit('error:msg', { message: 'Not authorized for this game room.' });
-    if (g.disconnectTimers[myColor]) {
-      clearTimeout(g.disconnectTimers[myColor]);
-      g.disconnectTimers[myColor] = null;
+  function handleMove(payload = {}, legacyMode = false) {
+    if (!allowSocketEvent(socket, 'move', 16, 4000)) {
+      socket.emit('error:msg', { message: 'Moving too fast. Please slow down.' });
+      return;
     }
-    socket.join(g.matchId);
-    socket.emit('game:state', serializeGame(g));
-    socket.to(g.matchId).emit('opponent:reconnected', { color: myColor });
-  });
-
-  socket.on('game:move', ({ matchId, from, to, promotion } = {}) => {
+    const safePayload = payload && typeof payload === 'object' ? payload : {};
+    const { matchId, from, to, promotion, promo, expectedSeq } = safePayload;
     const g = activeGames.get(String(matchId || ''));
     if (!g || g.status !== 'active') return;
     const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
     if (!myColor || g.chess.turn() !== myColor) {
-      return socket.emit('error:msg', { message: 'Not your turn.' });
+      if (legacyMode) socket.emit('move:rejected', { reason: 'Not your turn.', fen: g.chess.fen(), seq: g.seq });
+      else socket.emit('error:msg', { message: 'Not your turn.' });
+      return;
+    }
+    if (typeof expectedSeq === 'number' && expectedSeq !== g.seq) {
+      socket.emit('move:rejected', { reason: 'Board out of sync. Resyncing...', fen: g.chess.fen(), seq: g.seq });
+      return;
     }
     const nowMs = Date.now();
     const flag = deductClock(g, nowMs);
     if (flag) return finishGame(g, flag.winner, 'timeout');
 
+    const fromAlg = idxToAlg(from);
+    const toAlg = idxToAlg(to);
+    if (!fromAlg || !toAlg || fromAlg === toAlg) {
+      if (legacyMode) socket.emit('move:rejected', { reason: 'Invalid move coordinates.', fen: g.chess.fen(), seq: g.seq });
+      else socket.emit('error:msg', { message: 'Invalid move coordinates.' });
+      return;
+    }
+    const rawPromo = promotion || promo;
+    const cleanPromo = rawPromo ? String(rawPromo).trim().toLowerCase() : undefined;
+    if (cleanPromo && !['q', 'r', 'b', 'n'].includes(cleanPromo)) {
+      if (legacyMode) socket.emit('move:rejected', { reason: 'Invalid promotion piece.', fen: g.chess.fen(), seq: g.seq });
+      else socket.emit('error:msg', { message: 'Invalid promotion piece.' });
+      return;
+    }
     let move;
     try {
       move = g.chess.move({
-        from: String(from || '').toLowerCase(),
-        to: String(to || '').toLowerCase(),
-        promotion: promotion ? String(promotion).toLowerCase() : undefined,
+        from: fromAlg,
+        to: toAlg,
+        promotion: cleanPromo,
       });
     } catch (e) {
       move = null;
     }
-    if (!move) return socket.emit('error:msg', { message: 'Illegal move rejected by server.' });
+    if (!move) {
+      if (legacyMode) socket.emit('move:rejected', { reason: 'Illegal move rejected by server.', fen: g.chess.fen(), seq: g.seq });
+      else socket.emit('error:msg', { message: 'Illegal move rejected by server.' });
+      return;
+    }
 
     if (myColor === 'w') g.whiteMs += g.tc.incMs;
     else g.blackMs += g.tc.incMs;
@@ -795,57 +1212,266 @@ io.on('connection', (socket) => {
     g.lastMove = { from: move.from, to: move.to, san: move.san, promotion: move.promotion || null };
     g.drawOfferBy = null;
 
-    io.to(g.matchId).emit('game:update', serializeGame(g));
+    const statusObj = buildGameStatus(g.chess);
+    const base = serializeGame(g);
+    const pieceChar = move.color === 'w' ? move.piece.toUpperCase() : move.piece.toLowerCase();
+    const movedPayload = {
+      matchId: g.matchId,
+      seq: g.seq,
+      from: algToIdx(move.from),
+      to: algToIdx(move.to),
+      piece: pieceChar,
+      cap: Boolean(move.captured),
+      castle: move.flags.includes('k') ? 'K' : move.flags.includes('q') ? 'Q' : null,
+      promo: move.promotion || null,
+      san: move.san,
+      fen: base.fen,
+      whiteMs: base.whiteMs,
+      blackMs: base.blackMs,
+      by: myColor,
+      status: statusObj,
+    };
+
+    io.to(g.matchId).emit('game:update', base);
+    io.to(g.matchId).emit('match:moved', movedPayload);
 
     if (g.chess.isCheckmate()) return finishGame(g, myColor, 'checkmate');
     if (g.chess.isStalemate()) return finishGame(g, null, 'stalemate');
     if (g.chess.isThreefoldRepetition()) return finishGame(g, null, 'repetition');
     if (g.chess.isInsufficientMaterial()) return finishGame(g, null, 'insufficient material');
     if (g.chess.isDraw()) return finishGame(g, null, 'draw');
+  }
+
+  socket.on('queue:join', async (payload = {}) => {
+    const tcInput = payload.timeControl || payload.tc || '5+0';
+    const tc = parseTimeControl(tcInput);
+    if (!tc) {
+      socket.emit('queue:error', { message: 'Invalid time control.' });
+      return socket.emit('error:msg', { message: 'Invalid time control.' });
+    }
+    const q = matchmakingQueues.get(tc.label) || [];
+    if (q.some((p) => p.uid === socket.user.uid)) return;
+
+    const pSnap = socket.playerKey ? await db.collection('players').doc(socket.playerKey).get() : null;
+    const rating = Number(pSnap?.data()?.rating) || 800;
+
+    // Drop stale/disconnected or self entries before matching
+    let opp = null;
+    while (q.length > 0) {
+      const cand = q.shift();
+      if (cand.uid === socket.user.uid) continue;
+      if (!io.sockets.sockets.get(cand.socketId)) continue;
+      opp = cand;
+      break;
+    }
+    matchmakingQueues.set(tc.label, q);
+    if (opp) {
+      const whiteFirst = crypto.randomInt(0, 2) === 0;
+      await createAuthoritativeGame(
+        opp,
+        { socketId: socket.id, uid: socket.user.uid, playerKey: socket.playerKey, username: socket.user.username, rating },
+        tc,
+        whiteFirst
+      );
+    } else {
+      q.push({ socketId: socket.id, uid: socket.user.uid, playerKey: socket.playerKey, username: socket.user.username, rating });
+      matchmakingQueues.set(tc.label, q);
+      socket.emit('queue:waiting', { timeControl: tc.label });
+      socket.emit('queue:searching', { tc: tc.label });
+    }
   });
 
-  socket.on('game:resign', ({ matchId } = {}) => {
-    const g = activeGames.get(String(matchId || ''));
+  socket.on('queue:cancel', () => {
+    for (const [k, q] of matchmakingQueues.entries()) {
+      matchmakingQueues.set(k, q.filter((p) => p.socketId !== socket.id && p.uid !== socket.user.uid));
+    }
+    socket.emit('queue:cancelled');
+  });
+
+  socket.on('room:create', async (payload = {}) => {
+    const tc = parseTimeControl(payload.timeControl || payload.tc || '5+0');
+    if (!tc) return socket.emit('room:error', { message: 'Invalid time control.' });
+    const colorPref = ['w', 'b', 'random'].includes(payload.colorPref) ? payload.colorPref : 'random';
+    const pSnap = socket.playerKey ? await db.collection('players').doc(socket.playerKey).get() : null;
+    const rating = Number(pSnap?.data()?.rating) || 800;
+    let code = genRoomCode();
+    while (privateRooms.has(code)) code = genRoomCode();
+    privateRooms.set(code, {
+      code,
+      tc,
+      colorPref,
+      host: { socketId: socket.id, uid: socket.user.uid, playerKey: socket.playerKey, username: socket.user.username, rating },
+      createdAtMs: Date.now(),
+    });
+    socket.emit('room:created', { code, tc: tc.label });
+  });
+
+  socket.on('room:join', async (payload = {}) => {
+    if (!allowSocketEvent(socket, 'room_join', 8, 5000)) {
+      return socket.emit('room:error', { message: 'Too many room join attempts. Wait a moment.' });
+    }
+    const code = String((payload && payload.code) || '').trim().toUpperCase();
+    const room = privateRooms.get(code);
+    if (!room || (Date.now() - room.createdAtMs > ROOM_TTL_MS)) {
+      privateRooms.delete(code);
+      return socket.emit('room:error', { message: 'Room not found or expired.' });
+    }
+    if (!io.sockets.sockets.get(room.host.socketId)) {
+      privateRooms.delete(code);
+      return socket.emit('room:error', { message: 'Host disconnected. Please create a new room.' });
+    }
+    if (room.host.uid === socket.user.uid) return socket.emit('room:error', { message: 'You cannot join your own room.' });
+    privateRooms.delete(code);
+    const pSnap = socket.playerKey ? await db.collection('players').doc(socket.playerKey).get() : null;
+    const rating = Number(pSnap?.data()?.rating) || 800;
+    const whiteFirst = room.colorPref === 'w' ? true : room.colorPref === 'b' ? false : crypto.randomInt(0, 2) === 0;
+    await createAuthoritativeGame(
+      room.host,
+      { socketId: socket.id, uid: socket.user.uid, playerKey: socket.playerKey, username: socket.user.username, rating },
+      room.tc,
+      whiteFirst
+    );
+  });
+
+  socket.on('room:cancel', (payload = {}) => {
+    const code = String(payload.code || '').trim().toUpperCase();
+    if (code && privateRooms.has(code) && privateRooms.get(code).host.uid === socket.user.uid) {
+      privateRooms.delete(code);
+    }
+    socket.emit('room:cancelled');
+  });
+
+  socket.on('game:join', (payload = {}) => {
+    const matchId = payload && payload.matchId;
+    const g = findPlayerActiveGame(matchId, socket.user.uid) || activeGames.get(String(matchId || ''));
+    if (!g) return socket.emit('error:msg', { message: 'Game not found.' });
+    const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
+    if (!myColor) return socket.emit('error:msg', { message: 'Not authorized for this game room.' });
+    if (myColor === 'w') g.whiteSocketId = socket.id;
+    else g.blackSocketId = socket.id;
+    const wasDisconnected = Boolean(g.disconnectedAtMs?.[myColor] || g.disconnectTimers[myColor]);
+    if (g.disconnectTimers[myColor]) {
+      clearTimeout(g.disconnectTimers[myColor]);
+      g.disconnectTimers[myColor] = null;
+    }
+    if (g.disconnectedAtMs) g.disconnectedAtMs[myColor] = null;
+    socket.join(g.matchId);
+    const base = serializeGame(g);
+    socket.emit('game:state', base);
+    socket.emit('match:reconnected', { ...base, tc: g.tc.label, myColor, over: g.status === 'ended' });
+    if (wasDisconnected) {
+      socket.to(g.matchId).emit('opponent:reconnected', { color: myColor });
+    }
+  });
+
+  socket.on('game:move', (payload = {}) => handleMove(payload, false));
+  socket.on('match:move', (payload = {}) => handleMove(payload, true));
+
+  function handleResign(payload = {}) {
+    const g = findPlayerActiveGame(payload && payload.matchId, socket.user.uid);
     if (!g || g.status !== 'active') return;
     const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
     if (!myColor) return;
     finishGame(g, myColor === 'w' ? 'b' : 'w', 'resignation');
-  });
+  }
+  socket.on('game:resign', handleResign);
+  socket.on('match:resign', handleResign);
 
-  socket.on('game:draw:offer', ({ matchId } = {}) => {
-    const g = activeGames.get(String(matchId || ''));
+  function handleDrawOffer(payload = {}) {
+    if (!allowSocketEvent(socket, 'draw_offer', 5, 10000)) {
+      socket.emit('error:msg', { message: 'Please wait before offering another draw.' });
+      return;
+    }
+    const g = findPlayerActiveGame(payload && payload.matchId, socket.user.uid);
     if (!g || g.status !== 'active') return;
     const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
     if (!myColor) return;
     g.drawOfferBy = myColor;
-    socket.to(g.matchId).emit('game:draw:offered', { by: myColor });
-  });
+    socket.to(g.matchId).emit('game:draw:offered', { matchId: g.matchId, by: myColor });
+    socket.to(g.matchId).emit('match:draw_offered', { matchId: g.matchId, by: myColor });
+    socket.emit('match:draw_offer_sent', { matchId: g.matchId, by: myColor });
+  }
+  socket.on('game:draw:offer', handleDrawOffer);
+  socket.on('match:draw_offer', handleDrawOffer);
 
-  socket.on('game:draw:accept', ({ matchId } = {}) => {
-    const g = activeGames.get(String(matchId || ''));
+  function handleDrawAccept(payload = {}) {
+    const g = findPlayerActiveGame(payload && payload.matchId, socket.user.uid);
     if (!g || g.status !== 'active' || !g.drawOfferBy) return;
     const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
     if (!myColor || g.drawOfferBy === myColor) return;
+    g.drawOfferBy = null;
     finishGame(g, null, 'mutual agreement');
+  }
+
+  function handleDrawDecline(payload = {}) {
+    const g = findPlayerActiveGame(payload && payload.matchId, socket.user.uid);
+    if (!g || g.status !== 'active' || !g.drawOfferBy) return;
+    const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
+    if (!myColor || g.drawOfferBy === myColor) return;
+    g.drawOfferBy = null;
+    socket.to(g.matchId).emit('match:draw_declined', { matchId: g.matchId, by: myColor });
+    socket.to(g.matchId).emit('game:draw:declined', { matchId: g.matchId, by: myColor });
+  }
+
+  socket.on('game:draw:accept', handleDrawAccept);
+  socket.on('game:draw:decline', handleDrawDecline);
+
+  socket.on('match:draw_respond', (payload = {}) => {
+    const accept = Boolean(payload && payload.accept);
+    if (accept) handleDrawAccept(payload);
+    else handleDrawDecline(payload);
   });
 
   socket.on('disconnect', () => {
+    const uSet = activeSocketsByUid.get(socket.user.uid);
+    if (uSet) {
+      uSet.delete(socket.id);
+      if (uSet.size === 0) activeSocketsByUid.delete(socket.user.uid);
+    }
     for (const [k, q] of matchmakingQueues.entries()) {
       matchmakingQueues.set(k, q.filter((p) => p.socketId !== socket.id));
+    }
+    for (const [code, room] of privateRooms.entries()) {
+      if (room.host.socketId === socket.id) privateRooms.delete(code);
     }
     for (const g of activeGames.values()) {
       if (g.status !== 'active') continue;
       const myColor = socket.user.uid === g.whiteUid ? 'w' : socket.user.uid === g.blackUid ? 'b' : null;
       if (!myColor) continue;
+      const activeSockId = myColor === 'w' ? g.whiteSocketId : g.blackSocketId;
+      // Ignore stale disconnect events from an older socket after player reconnected
+      if (activeSockId && activeSockId !== socket.id) continue;
+
       if (g.disconnectTimers[myColor]) clearTimeout(g.disconnectTimers[myColor]);
-      io.to(g.matchId).emit('opponent:disconnected', { color: myColor, graceMs: DISCONNECT_GRACE_MS });
+      const discAtMs = Date.now();
+      if (!g.disconnectedAtMs) g.disconnectedAtMs = { w: null, b: null };
+      g.disconnectedAtMs[myColor] = discAtMs;
+      io.to(g.matchId).emit('opponent:disconnected', { matchId: g.matchId, color: myColor, graceMs: DISCONNECT_GRACE_MS, atMs: discAtMs });
       g.disconnectTimers[myColor] = setTimeout(() => {
-        if (g.status === 'active') finishGame(g, myColor === 'w' ? 'b' : 'w', 'abandonment');
+        if (g.status === 'active' && g.disconnectedAtMs && g.disconnectedAtMs[myColor] === discAtMs) {
+          finishGame(g, myColor === 'w' ? 'b' : 'w', 'abandonment');
+        }
       }, DISCONNECT_GRACE_MS);
     }
   });
 });
 
 server.listen(PORT, () => {
-  console.log(`[CHESSVERSE] Authoritative secure backend listening on port ${PORT}`);
+  console.log(`[CHESSVERSE] Authoritative secure backend listening on port ${PORT} (grace=${DISCONNECT_GRACE_MS}ms)`);
+});
+
+function gracefulShutdown(signal) {
+  console.log(`[CHESSVERSE] Received ${signal}, shutting down gracefully...`);
+  clearInterval(_sweepTimer);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => {
+  console.error('[UNHANDLED_REJECTION]', reason && reason.message ? reason.message : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT_EXCEPTION]', err && err.message ? err.message : err);
+  gracefulShutdown('uncaughtException');
 });

@@ -293,16 +293,26 @@ const SHOP_CATALOG = (() => {
 
 // Authoritative mission rewards synced 1:1 with index.html MISSIONS_DEF
 const MISSION_REWARDS = Object.freeze({
-  d_play1:  { cadence: 'daily',  coins: 15,  xp: 20,  proOnly: false },
-  d_win1:   { cadence: 'daily',  coins: 25,  xp: 35,  proOnly: false },
-  d_pz2:    { cadence: 'daily',  coins: 20,  xp: 30,  proOnly: false },
-  d_mate1:  { cadence: 'daily',  coins: 30,  xp: 40,  proOnly: false },
-  w_play5:  { cadence: 'weekly', coins: 60,  xp: 80,  proOnly: false },
-  w_win3:   { cadence: 'weekly', coins: 90,  xp: 120, proOnly: false },
-  p_daily1: { cadence: 'daily',  coins: 50,  xp: 60,  proOnly: true  },
-  p_puzzle: { cadence: 'daily',  coins: 45,  xp: 55,  proOnly: true  },
-  p_weekly: { cadence: 'weekly', coins: 120, xp: 150, proOnly: true  },
+  d_play1:  { cadence: 'daily',  coins: 15,  xp: 20,  proOnly: false, metric: 'gamesPlayed',   target: 1 },
+  d_win1:   { cadence: 'daily',  coins: 25,  xp: 35,  proOnly: false, metric: 'wins',          target: 1 },
+  d_pz2:    { cadence: 'daily',  coins: 20,  xp: 30,  proOnly: false, metric: 'puzzlesSolved', target: 2 },
+  d_mate1:  { cadence: 'daily',  coins: 30,  xp: 40,  proOnly: false, metric: 'checkmates',    target: 1 },
+  w_play5:  { cadence: 'weekly', coins: 60,  xp: 80,  proOnly: false, metric: 'gamesPlayed',   target: 5 },
+  w_win3:   { cadence: 'weekly', coins: 90,  xp: 120, proOnly: false, metric: 'wins',          target: 3 },
+  p_daily1: { cadence: 'daily',  coins: 50,  xp: 60,  proOnly: true,  metric: 'gamesPlayed',   target: 1 },
+  p_puzzle: { cadence: 'daily',  coins: 45,  xp: 55,  proOnly: true,  metric: 'puzzlesSolved', target: 1 },
+  p_weekly: { cadence: 'weekly', coins: 120, xp: 150, proOnly: true,  metric: 'gamesPlayed',   target: 5 },
 });
+
+const MIN_PLIES_FOR_REWARD = 6; // Minimum 3 full moves per side to earn Elo/coins/XP/mission progress
+
+function getPeriodKeys(now = new Date()) {
+  const dayKey = now.toISOString().slice(0, 10);
+  const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  const weekNum = Math.ceil((((now - yearStart) / 86400000) + yearStart.getUTCDay() + 1) / 7);
+  const weekKey = `${now.getUTCFullYear()}-W${String(weekNum).padStart(2, '0')}`;
+  return { dayKey, weekKey };
+}
 
 const CHAT_PROFANITY_PATTERNS = [
   /\b(fuck|shit|bitch|asshole|cunt|nigger|faggot|retard|kys)\b/i,
@@ -717,9 +727,8 @@ app.post('/api/missions/claim', requireAuth, economyLimiter, async (req, res) =>
   }
 
   const now = new Date();
-  const dayKey = now.toISOString().slice(0, 10);
-  const weekNum = Math.ceil((((now - new Date(Date.UTC(now.getUTCFullYear(), 0, 1))) / 86400000) + new Date(Date.UTC(now.getUTCFullYear(), 0, 1)).getUTCDay() + 1) / 7);
-  const periodKey = reward.cadence === 'weekly' ? `${now.getUTCFullYear()}-W${String(weekNum).padStart(2, '0')}` : dayKey;
+  const { dayKey, weekKey } = getPeriodKeys(now);
+  const periodKey = reward.cadence === 'weekly' ? weekKey : dayKey;
 
   try {
     const out = await db.runTransaction(async (tx) => {
@@ -728,6 +737,8 @@ app.post('/api/missions/claim', requireAuth, economyLimiter, async (req, res) =>
       const data = snap.data() || {};
       const claimed = data.claimedMissions?.[periodKey] || [];
       if (claimed.includes(missionId)) throw new Error('ALREADY_CLAIMED');
+      const progress = Number(data.missionProgress?.[periodKey]?.[reward.metric] || 0);
+      if (progress < reward.target) throw new Error('NOT_COMPLETED');
       const coins = Math.max(0, Math.floor(Number(data.coins) || 0)) + reward.coins;
       const xp = Math.max(0, Math.floor(Number(data.xp) || 0)) + reward.xp;
       const level = Math.floor(xp / 250) + 1;
@@ -747,6 +758,7 @@ app.post('/api/missions/claim', requireAuth, economyLimiter, async (req, res) =>
     return res.json({ ok: true, ...out });
   } catch (err) {
     if (err.message === 'ALREADY_CLAIMED') return res.status(409).json({ error: `Mission reward already claimed for this ${reward.cadence} period.` });
+    if (err.message === 'NOT_COMPLETED') return res.status(403).json({ error: `Mission not completed yet (${reward.metric}: need ${reward.target}).` });
     return res.status(500).json({ error: 'Could not claim mission reward.' });
   }
 });
@@ -1150,12 +1162,20 @@ async function finishGame(g, winnerColor, reason) {
 
   let whiteDelta = 0;
   let blackDelta = 0;
+  const eligibleForRewards = g.seq >= MIN_PLIES_FOR_REWARD;
+  const rewardsSkipped = !eligibleForRewards;
+  const rewardsSkipReason = rewardsSkipped
+    ? `Game ended too early (${g.seq}/${MIN_PLIES_FOR_REWARD} plies minimum for Elo, coins, and mission progress).`
+    : null;
   const payload = serializeGame(g);
 
-  // Authoritative Firestore persistence + Elo/XP/coin update for rated authenticated games
+  // Authoritative Firestore persistence + Elo/XP/coin/mission update for eligible rated games
   try {
-    if (g.whiteKey && g.blackKey && g.whiteUid && g.blackUid && g.whiteUid !== g.blackUid) {
+    if (eligibleForRewards && g.whiteKey && g.blackKey && g.whiteUid && g.blackUid && g.whiteUid !== g.blackUid) {
       const scoreW = winnerColor === 'w' ? 1 : winnerColor === 'b' ? 0 : 0.5;
+      const isCheckmate = g.reason === 'checkmate';
+      const { dayKey, weekKey } = getPeriodKeys(new Date());
+      const inc = admin.firestore.FieldValue.increment;
       await db.runTransaction(async (tx) => {
         const wRef = db.collection('players').doc(g.whiteKey);
         const bRef = db.collection('players').doc(g.blackKey);
@@ -1174,6 +1194,13 @@ async function finishGame(g, winnerColor, reason) {
           draws: (Number(w.draws) || 0) + (scoreW === 0.5 ? 1 : 0),
           coins: Math.max(0, (Number(w.coins) || 0) + rewardW),
           xp: Math.max(0, (Number(w.xp) || 0) + (scoreW === 1 ? 40 : 15)),
+          [`missionProgress.${dayKey}.gamesPlayed`]: inc(1),
+          [`missionProgress.${weekKey}.gamesPlayed`]: inc(1),
+          ...(scoreW === 1 ? {
+            [`missionProgress.${dayKey}.wins`]: inc(1),
+            [`missionProgress.${weekKey}.wins`]: inc(1),
+            ...(isCheckmate ? { [`missionProgress.${dayKey}.checkmates`]: inc(1) } : {}),
+          } : {}),
         }, { merge: true });
         tx.set(bRef, {
           rating: Math.max(100, (Number(b.rating) || 800) + blackDelta),
@@ -1182,18 +1209,25 @@ async function finishGame(g, winnerColor, reason) {
           draws: (Number(b.draws) || 0) + (scoreW === 0.5 ? 1 : 0),
           coins: Math.max(0, (Number(b.coins) || 0) + rewardB),
           xp: Math.max(0, (Number(b.xp) || 0) + (scoreW === 0 ? 40 : 15)),
+          [`missionProgress.${dayKey}.gamesPlayed`]: inc(1),
+          [`missionProgress.${weekKey}.gamesPlayed`]: inc(1),
+          ...(scoreW === 0 ? {
+            [`missionProgress.${dayKey}.wins`]: inc(1),
+            [`missionProgress.${weekKey}.wins`]: inc(1),
+            ...(isCheckmate ? { [`missionProgress.${dayKey}.checkmates`]: inc(1) } : {}),
+          } : {}),
         }, { merge: true });
       });
     }
     await db.collection('live_games').doc(g.matchId).set(
-      { ...payload, whiteDelta, blackDelta, updatedAt: new Date().toISOString() },
+      { ...payload, whiteDelta, blackDelta, rewardsSkipped, rewardsSkipReason, updatedAt: new Date().toISOString() },
       { merge: true }
     );
   } catch (err) {
     console.error('[GAME_FINISH_ERR]', err.message);
   }
 
-  const endPayload = { ...payload, whiteDelta, blackDelta };
+  const endPayload = { ...payload, whiteDelta, blackDelta, rewardsSkipped, rewardsSkipReason };
   io.to(g.matchId).emit('game:ended', endPayload);
   io.to(g.matchId).emit('match:ended', endPayload);
 
@@ -1385,6 +1419,10 @@ io.on('connection', (socket) => {
   }
 
   socket.on('queue:join', async (payload = {}) => {
+    if (!allowSocketEvent(socket, 'queue_join', 5, 10000)) {
+      socket.emit('queue:error', { message: 'Too many queue requests. Please wait a moment.' });
+      return socket.emit('error:msg', { message: 'Too many queue requests. Please wait a moment.' });
+    }
     const tcInput = payload.timeControl || payload.tc || '5+0';
     const tc = parseTimeControl(tcInput);
     if (!tc) {
@@ -1431,6 +1469,9 @@ io.on('connection', (socket) => {
   });
 
   socket.on('room:create', async (payload = {}) => {
+    if (!allowSocketEvent(socket, 'room_create', 5, 10000)) {
+      return socket.emit('room:error', { message: 'Too many room requests. Please wait a moment.' });
+    }
     const tc = parseTimeControl(payload.timeControl || payload.tc || '5+0');
     if (!tc) return socket.emit('room:error', { message: 'Invalid time control.' });
     const colorPref = ['w', 'b', 'random'].includes(payload.colorPref) ? payload.colorPref : 'random';

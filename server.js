@@ -444,8 +444,23 @@ async function requireAuth(req, res, next) {
   }
 }
 
-function requireAdmin(req, res, next) {
-  if (!req.user || req.user.admin !== true) {
+async function isAdminUid(uid, claims) {
+  if (claims && claims.admin === true) return true;
+  if (!uid) return false;
+  try {
+    const doc = await db.collection('admins').doc(uid).get();
+    return Boolean(doc.exists && doc.data() && doc.data().active === true);
+  } catch (err) {
+    return false;
+  }
+}
+
+async function requireAdmin(req, res, next) {
+  if (!req.user || !req.user.uid) {
+    return res.status(403).json({ error: 'Admin privileges required.' });
+  }
+  const ok = await isAdminUid(req.user.uid, req.user);
+  if (!ok) {
     return res.status(403).json({ error: 'Admin privileges required.' });
   }
   return next();
@@ -902,7 +917,7 @@ app.post('/api/admin/user/ban', requireAuth, requireAdmin, async (req, res) => {
     if (!uid) return res.status(404).json({ error: 'User not found.' });
     if (uid === req.user.uid) return res.status(400).json({ error: 'You cannot ban your own admin account.' });
     const targetUser = await fbAuth.getUser(uid);
-    if (targetUser.customClaims && targetUser.customClaims.admin === true) {
+    if (await isAdminUid(uid, targetUser.customClaims)) {
       return res.status(403).json({ error: 'Cannot ban another admin account.' });
     }
     const reason = sanitizeText(parsed.data.reason || 'Banned by Admin', 200);
@@ -966,7 +981,7 @@ app.delete('/api/admin/user', requireAuth, requireAdmin, async (req, res) => {
     if (!uid) return res.status(404).json({ error: 'User not found.' });
     if (uid === req.user.uid) return res.status(400).json({ error: 'You cannot delete your own admin account.' });
     const targetUser = await fbAuth.getUser(uid);
-    if (targetUser.customClaims && targetUser.customClaims.admin === true) {
+    if (await isAdminUid(uid, targetUser.customClaims)) {
       return res.status(403).json({ error: 'Cannot delete another admin account.' });
     }
     const reason = sanitizeText(parsed.data.reason || 'Deleted by Admin', 200);

@@ -686,10 +686,10 @@ app.post('/api/auth/send-otp', authOtpLimiter, async (req, res) => {
     if (!isValidEmailFormat(email)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
-    // Prevent duplicate signup if email already registered
+    // Always return neutral response if email already exists to prevent email enumeration
     try {
       await fbAuth.getUserByEmail(email);
-      return res.status(409).json({ error: 'This email is already registered. Please log in or use Forgot Password.' });
+      return res.json({ ok: true, message: 'If this email is eligible, a verification code has been sent.' });
     } catch (e) {
       if (e && e.code !== 'auth/user-not-found') {
         return res.status(500).json({ error: 'Could not check email availability.' });
@@ -778,7 +778,7 @@ app.post('/api/auth/complete-signup', authVerifyLimiter, async (req, res) => {
   try {
     const email = normalizeEmailAddr(req.body?.email);
     const password = String(req.body?.password || '');
-    const username = sanitizeUsername(req.body?.username);
+    const username = normalizeUsername(req.body?.username);
     const verifyToken = String(req.body?.verifyToken || '').trim();
 
     if (!isValidEmailFormat(email)) return res.status(400).json({ error: 'Invalid email address.' });
@@ -828,23 +828,31 @@ app.post('/api/auth/complete-signup', authVerifyLimiter, async (req, res) => {
     }
 
     const nowIso = new Date().toISOString();
-    await playerRef.set({
-      uid: userRecord.uid,
-      username,
-      display_name: username,
-      email,
-      rating: 200,
-      wins: 0,
-      losses: 0,
-      draws: 0,
-      level: 1,
-      xp: 0,
-      coins: 0,
-      isOnline: true,
-      lastOnlineMs: Date.now(),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    }, { merge: true });
+    await Promise.all([
+      playerRef.set({
+        uid: userRecord.uid,
+        username,
+        display_name: username,
+        rating: 200,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        level: 1,
+        xp: 0,
+        coins: 0,
+        isOnline: true,
+        lastOnlineMs: Date.now(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }, { merge: true }),
+      db.collection('player_private').doc(userRecord.uid).set({
+        uid: userRecord.uid,
+        username,
+        email,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }, { merge: true }),
+    ]);
 
     await otpRef.delete().catch(() => {});
     await writeAudit('auth.email_signup', userRecord.uid, { email, username });

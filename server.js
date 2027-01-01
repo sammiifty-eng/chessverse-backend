@@ -14,7 +14,9 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 
 // Allow unit tests to import pure security helpers even when npm deps aren't installed.
 function sanitizeText(input, maxLen = 400) {
@@ -288,6 +290,29 @@ const SHOP_CATALOG = (() => {
   // Exact Beta 2.0 additions synced 1:1 with index.html
   for (const item of BETA2_SHOP_ITEMS) {
     map[item.id] = { price: item.price, type: item.cat, proOnly: item.proOnly };
+  }
+  // Authoritative CHESSVERSE V18 + V19 expansion catalog (2,080 items, ALL >= 1,100 tokens)
+  const catalogPath = path.join(__dirname, 'data', 'shop-catalog.json');
+  if (fs.existsSync(catalogPath)) {
+    const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    const items = Array.isArray(raw) ? raw : (raw.items || []);
+    let loadedV18V19 = 0;
+    for (const it of items) {
+      if (!it || !it.id) continue;
+      const price = Math.floor(Number(it.price));
+      if (!Number.isFinite(price) || price < 1100) continue;
+      map[it.id] = {
+        price,
+        type: it.cat || 'cosmetic',
+        proOnly: Boolean(it.proOnly),
+        name: it.name || it.id,
+        rarity: it.rarity || 'common',
+      };
+      loadedV18V19++;
+    }
+    console.log(`[CHESSVERSE V19] Loaded ${loadedV18V19} authoritative V18/V19 shop items (total catalog: ${Object.keys(map).length})`);
+  } else {
+    console.warn('[CHESSVERSE V19] data/shop-catalog.json not found — only legacy items loaded!');
   }
   return Object.freeze(map);
 })();
@@ -1054,6 +1079,20 @@ app.post('/api/redeem', requireAuth, redeemLimiter, async (req, res) => {
 });
 
 // ---------------- 4. AUTHORITATIVE ECONOMY (SHOP, BONUS, MISSIONS, QUOTAS) ----------------
+app.get('/api/shop/catalog-meta', (_req, res) => {
+  const keys = Object.keys(SHOP_CATALOG);
+  const v18Count = keys.filter((k) => k.startsWith('cv18_')).length;
+  const v19Count = keys.filter((k) => k.startsWith('cv19_')).length;
+  return res.json({
+    ok: true,
+    version: '19.0.0',
+    totalItems: keys.length,
+    v18Count,
+    v19Count,
+    vipCount: keys.filter((k) => (k.startsWith('cv18_') || k.startsWith('cv19_')) && SHOP_CATALOG[k].proOnly).length,
+  });
+});
+
 app.post('/api/shop/purchase', requireAuth, economyLimiter, async (req, res) => {
   const itemId = String(req.body?.itemId || '').trim();
   const item = SHOP_CATALOG[itemId];

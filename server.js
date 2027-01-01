@@ -34,11 +34,12 @@ function normalizeUsername(u) {
 }
 
 const VALID_COACH_VOICES = Object.freeze({
-  magnus: 'Orus', kasparov: 'Fenrir', fischer: 'Charon', judit: 'Aoede',
+  // All 20 coaches use verified Google AI Studio (Gemini TTS) MALE prebuilt voices
+  magnus: 'Orus', kasparov: 'Fenrir', fischer: 'Charon', judit: 'Fenrir',
   hikaru: 'Puck', caruana: 'Iapetus', giri: 'Achird', ding: 'Umbriel',
   nepo: 'Algenib', capablanca: 'Schedar', tal: 'Enceladus', karpov: 'Rasalgethi',
-  kramnik: 'Zubenelgenubi', wesley: 'Sadaltager', botvinnik: 'Gacrux',
-  shirov: 'Sadachbia', alpha: 'Algieba', club: 'Puck', mentor: 'Charon', rising: 'Achird',
+  kramnik: 'Zubenelgenubi', wesley: 'Sadaltager', botvinnik: 'Charon',
+  shirov: 'Sadachbia', alpha: 'Algieba', club: 'Alnilam', mentor: 'Rasalgethi', rising: 'Puck',
 });
 
 function validateCoachId(id) {
@@ -356,6 +357,7 @@ const admin = require('firebase-admin');
 const { Server } = require('socket.io');
 const { Chess } = require('chess.js');
 const { z } = require('zod');
+const nodemailer = require('nodemailer');
 
 const PORT = Number(process.env.PORT || 8080);
 const DISCONNECT_GRACE_MS = Math.max(10000, Math.min(120000, Number(process.env.DISCONNECT_GRACE_MS || 20000)));
@@ -509,6 +511,408 @@ app.get('/api/pro/status', requireAuth, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: 'Could not verify membership status.' });
+  }
+});
+
+// ---------------- 1B. EMAIL OTP VERIFICATION & PASSWORD RESET ----------------
+const authOtpLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many code requests. Please wait a few minutes and try again.' },
+});
+const authVerifyLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification attempts. Please wait a few minutes.' },
+});
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+function hashSecret(val) {
+  return crypto.createHash('sha256').update(String(val || '')).digest('hex');
+}
+function safeHashEqual(hexA, hexB) {
+  try {
+    const a = Buffer.from(String(hexA || ''), 'hex');
+    const b = Buffer.from(String(hexB || ''), 'hex');
+    return a.length === 32 && b.length === 32 && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+function normalizeEmailAddr(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+function emailDocId(email) {
+  return hashSecret(`cv-otp:${normalizeEmailAddr(email)}`);
+}
+function isValidEmailFormat(email) {
+  return email.length >= 5 && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+function validateStrongPassword(pw) {
+  const s = String(pw || '');
+  if (s.length < 8 || s.length > 16) return 'Password must be 8–16 characters long.';
+  if (!/[A-Z]/.test(s)) return 'Password must contain at least 1 capital letter (A–Z).';
+  if (!/[^A-Za-z0-9\s]/.test(s)) return 'Password must contain at least 1 special symbol (!@#$%^&*...).';
+  return null;
+}
+
+async function sendOtpEmail({ to, code, purpose }) {
+  const isReset = purpose === 'reset';
+  const subject = isReset
+    ? 'ChessVerse — Password Reset Code'
+    : 'ChessVerse — Verify Your Email';
+  const heading = isReset ? 'Reset Your Password' : 'Verify Your Email Address';
+  const intro = isReset
+    ? 'Use this 6-digit code to reset your ChessVerse password. This code expires in 10 minutes.'
+    : 'Welcome to ChessVerse! Enter this 6-digit code to verify your email and create your username.';
+  const textBody = `${heading}\n\n${intro}\n\nYour code: ${code}\n\nIf you did not request this, you can safely ignore this email.`;
+  const htmlBody = `
+    <div style="font-family:Inter,Arial,sans-serif;background:#0a0a0a;padding:28px 16px;color:#f1ebdd;">
+      <div style="max-width:460px;margin:0 auto;background:#141311;border:1px solid rgba(198,166,107,0.35);border-radius:16px;padding:28px;text-align:center;">
+        <div style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#e2c891;font-weight:700;">CHESSVERSE</div>
+        <h2 style="margin:10px 0 12px;font-size:22px;color:#ffffff;">${heading}</h2>
+        <p style="font-size:13px;line-height:1.6;color:#d6d0c4;margin:0 0 22px;">${intro}</p>
+        <div style="display:inline-block;background:#0b0b0a;border:1px solid #c6a66b;border-radius:12px;padding:14px 28px;font-size:32px;font-weight:800;letter-spacing:0.26em;color:#f2d492;">${code}</div>
+        <p style="font-size:11px;color:#8e887d;margin:20px 0 0;">Valid for 10 minutes. Never share this code with anyone.</p>
+      </div>
+    </div>`;
+
+  // Option A: Brevo REST API (300 emails/day free, fastest delivery)
+  const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
+  const fromEmail = String(process.env.MAIL_FROM_EMAIL || process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
+  const fromName = String(process.env.MAIL_FROM_NAME || 'ChessVerse').trim();
+
+  if (brevoKey && fromEmail) {
+    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': brevoKey,
+      },
+      body: JSON.stringify({
+        sender: { name: fromName, email: fromEmail },
+        to: [{ email: to }],
+        subject,
+        htmlContent: htmlBody,
+        textContent: textBody,
+      }),
+    });
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      throw new Error(`Brevo API error (${resp.status}): ${errTxt.slice(0, 180)}`);
+    }
+    return true;
+  }
+
+  // Option B: Any SMTP server (Brevo SMTP or Gmail App Password)
+  const smtpHost = String(process.env.SMTP_HOST || (process.env.GMAIL_USER ? 'smtp.gmail.com' : '')).trim();
+  const smtpPort = Number(process.env.SMTP_PORT || (smtpHost === 'smtp.gmail.com' ? 465 : 587));
+  const smtpUser = String(process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
+  const smtpPass = String(process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+  const mailFrom = String(process.env.MAIL_FROM || (smtpUser ? `${fromName} <${smtpUser}>` : '')).trim();
+
+  if (!smtpHost || !smtpUser || !smtpPass || !mailFrom) {
+    const err = new Error('EMAIL_NOT_CONFIGURED');
+    err.code = 'EMAIL_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : smtpPort === 465,
+    auth: { user: smtpUser, pass: smtpPass },
+  });
+
+  await transporter.sendMail({
+    from: mailFrom,
+    to,
+    subject,
+    text: textBody,
+    html: htmlBody,
+  });
+  return true;
+}
+
+app.post('/api/auth/send-otp', authOtpLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmailAddr(req.body?.email);
+    if (!isValidEmailFormat(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    // Prevent duplicate signup if email already registered
+    try {
+      await fbAuth.getUserByEmail(email);
+      return res.status(409).json({ error: 'This email is already registered. Please log in or use Forgot Password.' });
+    } catch (e) {
+      if (e && e.code !== 'auth/user-not-found') {
+        return res.status(500).json({ error: 'Could not check email availability.' });
+      }
+    }
+
+    const ref = db.collection('email_otps').doc(emailDocId(email));
+    const prev = await ref.get();
+    const now = Date.now();
+    if (prev.exists) {
+      const lastSentAt = Number(prev.data()?.lastSentAt || 0);
+      const waitSec = Math.ceil((lastSentAt + OTP_COOLDOWN_MS - now) / 1000);
+      if (waitSec > 0) {
+        return res.status(429).json({ error: `Please wait ${waitSec}s before requesting another code.` });
+      }
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    await ref.set({
+      email,
+      purpose: 'signup',
+      codeHash: hashSecret(code),
+      attempts: 0,
+      verified: false,
+      verifyTokenHash: null,
+      lastSentAt: now,
+      expiresAt: now + OTP_TTL_MS,
+    });
+
+    await sendOtpEmail({ to: email, code, purpose: 'signup' });
+    return res.json({ ok: true, message: 'Verification code sent to your email.' });
+  } catch (err) {
+    if (err && err.code === 'EMAIL_NOT_CONFIGURED') {
+      return res.status(503).json({ error: 'Email service is not configured on the server yet.' });
+    }
+    console.error('[AUTH_SEND_OTP_ERR]', err?.message || err);
+    return res.status(502).json({ error: 'Could not send verification email. Please try again.' });
+  }
+});
+
+app.post('/api/auth/verify-otp', authVerifyLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmailAddr(req.body?.email);
+    const code = String(req.body?.code || '').trim();
+    if (!isValidEmailFormat(email) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter a valid email and 6-digit verification code.' });
+    }
+
+    const ref = db.collection('email_otps').doc(emailDocId(email));
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(400).json({ error: 'No verification code found. Please request a new code.' });
+    }
+    const data = snap.data() || {};
+    if (data.purpose !== 'signup') {
+      return res.status(400).json({ error: 'Invalid verification session. Please request a new code.' });
+    }
+    if (Date.now() > Number(data.expiresAt || 0)) {
+      await ref.delete().catch(() => {});
+      return res.status(400).json({ error: 'Verification code expired. Please request a new code.' });
+    }
+    if (Number(data.attempts || 0) >= OTP_MAX_ATTEMPTS) {
+      await ref.delete().catch(() => {});
+      return res.status(429).json({ error: 'Too many wrong attempts. Please request a new code.' });
+    }
+    if (!safeHashEqual(data.codeHash, hashSecret(code))) {
+      const nextAttempts = Number(data.attempts || 0) + 1;
+      await ref.update({ attempts: nextAttempts });
+      return res.status(400).json({ error: `Wrong code. ${Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts)} attempts left.` });
+    }
+
+    const verifyToken = crypto.randomBytes(24).toString('hex');
+    await ref.update({
+      verified: true,
+      verifyTokenHash: hashSecret(verifyToken),
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    return res.json({ ok: true, verified: true, verifyToken });
+  } catch (err) {
+    console.error('[AUTH_VERIFY_OTP_ERR]', err?.message || err);
+    return res.status(500).json({ error: 'Verification failed. Please try again.' });
+  }
+});
+
+app.post('/api/auth/complete-signup', authVerifyLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmailAddr(req.body?.email);
+    const password = String(req.body?.password || '');
+    const username = sanitizeUsername(req.body?.username);
+    const verifyToken = String(req.body?.verifyToken || '').trim();
+
+    if (!isValidEmailFormat(email)) return res.status(400).json({ error: 'Invalid email address.' });
+    const pwErr = validateStrongPassword(password);
+    if (pwErr) return res.status(400).json({ error: pwErr });
+    if (!username || username.length < 3 || username.length > 20) {
+      return res.status(400).json({ error: 'Username must be 3–20 characters (letters, numbers, underscore).' });
+    }
+    if (!verifyToken || verifyToken.length < 32) {
+      return res.status(400).json({ error: 'Email verification token is missing. Please verify your email again.' });
+    }
+
+    const otpRef = db.collection('email_otps').doc(emailDocId(email));
+    const otpSnap = await otpRef.get();
+    if (!otpSnap.exists) {
+      return res.status(400).json({ error: 'Verification session expired. Please verify your email again.' });
+    }
+    const otpData = otpSnap.data() || {};
+    if (
+      otpData.purpose !== 'signup' ||
+      otpData.verified !== true ||
+      Date.now() > Number(otpData.expiresAt || 0) ||
+      !safeHashEqual(otpData.verifyTokenHash, hashSecret(verifyToken))
+    ) {
+      return res.status(400).json({ error: 'Invalid or expired email verification. Please verify again.' });
+    }
+
+    const playerRef = db.collection('players').doc(username);
+    const existingPlayer = await playerRef.get();
+    if (existingPlayer.exists) {
+      return res.status(409).json({ error: 'This username is already taken. Please choose another username.' });
+    }
+
+    let userRecord;
+    try {
+      userRecord = await fbAuth.createUser({
+        email,
+        password,
+        emailVerified: true,
+        displayName: username,
+      });
+    } catch (e) {
+      if (e && e.code === 'auth/email-already-exists') {
+        return res.status(409).json({ error: 'This email is already registered.' });
+      }
+      throw e;
+    }
+
+    const nowIso = new Date().toISOString();
+    await playerRef.set({
+      uid: userRecord.uid,
+      username,
+      display_name: username,
+      email,
+      rating: 200,
+      wins: 0,
+      losses: 0,
+      draws: 0,
+      level: 1,
+      xp: 0,
+      coins: 0,
+      isOnline: true,
+      lastOnlineMs: Date.now(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }, { merge: true });
+
+    await otpRef.delete().catch(() => {});
+    await writeAudit('auth.email_signup', userRecord.uid, { email, username });
+    return res.json({ ok: true, uid: userRecord.uid, email, username });
+  } catch (err) {
+    console.error('[AUTH_COMPLETE_SIGNUP_ERR]', err?.message || err);
+    return res.status(500).json({ error: 'Could not complete account creation. Please try again.' });
+  }
+});
+
+app.post('/api/auth/forgot-send-otp', authOtpLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmailAddr(req.body?.email);
+    if (!isValidEmailFormat(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    let userRecord = null;
+    try {
+      userRecord = await fbAuth.getUserByEmail(email);
+    } catch (e) {
+      if (e && e.code !== 'auth/user-not-found') {
+        return res.status(500).json({ error: 'Could not process reset request.' });
+      }
+    }
+
+    // Always return neutral response so attackers cannot enumerate registered emails
+    if (!userRecord) {
+      return res.json({ ok: true, message: 'If this email is registered, a 6-digit reset code has been sent.' });
+    }
+
+    const ref = db.collection('email_otps').doc(emailDocId(email));
+    const prev = await ref.get();
+    const now = Date.now();
+    if (prev.exists) {
+      const lastSentAt = Number(prev.data()?.lastSentAt || 0);
+      const waitSec = Math.ceil((lastSentAt + OTP_COOLDOWN_MS - now) / 1000);
+      if (waitSec > 0) {
+        return res.status(429).json({ error: `Please wait ${waitSec}s before requesting another code.` });
+      }
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    await ref.set({
+      email,
+      uid: userRecord.uid,
+      purpose: 'reset',
+      codeHash: hashSecret(code),
+      attempts: 0,
+      verified: false,
+      lastSentAt: now,
+      expiresAt: now + OTP_TTL_MS,
+    });
+
+    await sendOtpEmail({ to: email, code, purpose: 'reset' });
+    return res.json({ ok: true, message: 'If this email is registered, a 6-digit reset code has been sent.' });
+  } catch (err) {
+    if (err && err.code === 'EMAIL_NOT_CONFIGURED') {
+      return res.status(503).json({ error: 'Email service is not configured on the server yet.' });
+    }
+    console.error('[AUTH_FORGOT_OTP_ERR]', err?.message || err);
+    return res.status(502).json({ error: 'Could not send reset code. Please try again.' });
+  }
+});
+
+app.post('/api/auth/reset-password', authVerifyLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmailAddr(req.body?.email);
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    if (!isValidEmailFormat(email) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter a valid email and 6-digit reset code.' });
+    }
+    const pwErr = validateStrongPassword(newPassword);
+    if (pwErr) return res.status(400).json({ error: pwErr });
+
+    const ref = db.collection('email_otps').doc(emailDocId(email));
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(400).json({ error: 'No reset code found. Please request a new code.' });
+    }
+    const data = snap.data() || {};
+    if (data.purpose !== 'reset') {
+      return res.status(400).json({ error: 'Invalid reset session. Please request a new code.' });
+    }
+    if (Date.now() > Number(data.expiresAt || 0)) {
+      await ref.delete().catch(() => {});
+      return res.status(400).json({ error: 'Reset code expired. Please request a new code.' });
+    }
+    if (Number(data.attempts || 0) >= OTP_MAX_ATTEMPTS) {
+      await ref.delete().catch(() => {});
+      return res.status(429).json({ error: 'Too many wrong attempts. Please request a new code.' });
+    }
+    if (!safeHashEqual(data.codeHash, hashSecret(code))) {
+      const nextAttempts = Number(data.attempts || 0) + 1;
+      await ref.update({ attempts: nextAttempts });
+      return res.status(400).json({ error: `Wrong code. ${Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts)} attempts left.` });
+    }
+
+    const userRecord = await fbAuth.getUserByEmail(email);
+    await fbAuth.updateUser(userRecord.uid, { password: newPassword });
+    await ref.delete().catch(() => {});
+    await writeAudit('auth.password_reset', userRecord.uid, { email });
+    return res.json({ ok: true, message: 'Password updated successfully! You can now log in.' });
+  } catch (err) {
+    console.error('[AUTH_RESET_PW_ERR]', err?.message || err);
+    return res.status(500).json({ error: 'Could not reset password. Please try again.' });
   }
 });
 

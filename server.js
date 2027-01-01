@@ -1111,16 +1111,36 @@ app.post('/api/shop/purchase', requireAuth, economyLimiter, async (req, res) => 
   const itemId = String(req.body?.itemId || '').trim();
   const item = SHOP_CATALOG[itemId];
   if (!item) return res.status(400).json({ error: 'Unknown shop item.' });
-  if (item.proOnly && req.user.admin !== true) {
-    const proDoc = await db.collection('pro_memberships').doc(req.user.uid).get();
-    const pro = proDoc.exists ? proDoc.data() : null;
-    const expMs = pro?.proExpiresAt ? new Date(pro.proExpiresAt).getTime() : 0;
-    const isActivePro = pro && pro.isPro === true && (!expMs || expMs > Date.now());
-    if (!isActivePro) return res.status(403).json({ error: 'VIP membership required for this item.' });
-  }
-
   const playerKey = await resolvePlayerKey(req.user.uid);
   if (!playerKey) return res.status(404).json({ error: 'Player profile not found.' });
+
+  if (item.proOnly && req.user.admin !== true && req.user.isPro !== true && req.user.vip !== true) {
+    const parseExpMs = (v) => {
+      if (!v) return 0;
+      if (typeof v.toMillis === 'function') return v.toMillis();
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      const ms = new Date(v).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    const isDocVipActive = (d) => {
+      if (!d) return false;
+      const flag = d.isPro === true || d.isVip === true || d.vip === true || d.pro === true;
+      if (!flag) return false;
+      const expMs = parseExpMs(d.proExpiresAt || d.vipExpiresAt || d.expiresAt);
+      return !expMs || expMs > Date.now();
+    };
+    const proUidDoc = await db.collection('pro_memberships').doc(req.user.uid).get();
+    let isActivePro = proUidDoc.exists && isDocVipActive(proUidDoc.data());
+    if (!isActivePro && playerKey && playerKey !== req.user.uid) {
+      const proKeyDoc = await db.collection('pro_memberships').doc(playerKey).get();
+      isActivePro = proKeyDoc.exists && isDocVipActive(proKeyDoc.data());
+    }
+    if (!isActivePro && playerKey) {
+      const playerDoc = await db.collection('players').doc(playerKey).get();
+      isActivePro = playerDoc.exists && isDocVipActive(playerDoc.data());
+    }
+    if (!isActivePro) return res.status(403).json({ error: 'VIP membership required for this item.' });
+  }
 
   try {
     const out = await db.runTransaction(async (tx) => {

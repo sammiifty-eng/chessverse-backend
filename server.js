@@ -1531,6 +1531,90 @@ const MAX_SOCKETS_PER_UID = 4;
 // Active authoritative games kept in memory + persisted to Firestore
 const activeGames = new Map();
 const matchmakingQueues = new Map(); // tcLabel -> Array<{ socketId, uid, playerKey, username, rating }>
+const botFallbackTimers = new Map(); // socketId -> timeout
+const botMoveTimers = new Map(); // matchId -> timeout
+const BOT_NAMES = ['Nova', 'Atlas', 'Pixel', 'KnightFox', 'Rookster', 'Checkmate', 'BishopByte', 'Mira', 'Orion', 'CastleCat'];
+function randomBotName() { return BOT_NAMES[crypto.randomInt(0, BOT_NAMES.length)] + String(10 + crypto.randomInt(0, 89)); }
+function createBotGame(human, tc) {
+  const matchId = 'cv_' + crypto.randomBytes(8).toString('hex');
+  const botUid = 'cv_bot_' + matchId;
+  const botRating = Math.max(100, Number(human.rating) || 800) + crypto.randomInt(-8, 9);
+  const humanIsWhite = crypto.randomInt(0, 2) === 0;
+  const botName = randomBotName() + ' (AI)';
+  const g = {
+    matchId, chess: new Chess(), seq: 0, tc,
+    whiteUid: humanIsWhite ? human.uid : botUid,
+    blackUid: humanIsWhite ? botUid : human.uid,
+    whiteKey: humanIsWhite ? human.playerKey : null,
+    blackKey: humanIsWhite ? null : human.playerKey,
+    whiteName: humanIsWhite ? human.username : botName,
+    blackName: humanIsWhite ? botName : human.username,
+    whiteRating: humanIsWhite ? human.rating : botRating,
+    blackRating: humanIsWhite ? botRating : human.rating,
+    whiteSocketId: humanIsWhite ? human.socketId : null,
+    blackSocketId: humanIsWhite ? null : human.socketId,
+    whiteMs: tc.initialMs, blackMs: tc.initialMs,
+    turnStartedAtMs: Date.now(), status: 'active', winner: null, reason: null,
+    drawOfferBy: null, lastMove: null,
+    disconnectedAtMs: { w: null, b: null }, disconnectTimers: { w: null, b: null },
+    botOpponent: true, botUid, botColor: humanIsWhite ? 'b' : 'w'
+  };
+  activeGames.set(matchId, g);
+  db.collection('live_games').doc(matchId).set({ ...serializeGame(g), botOpponent: true, rated: false }).catch(err => console.error('[BOT_GAME_CREATE_DB_ERR]', err.message));
+  const sock = io.sockets.sockets.get(human.socketId);
+  if (sock) {
+    sock.join(matchId);
+    const base = serializeGame(g);
+    sock.emit('match:found', { ...base, tc: tc.label, myColor: humanIsWhite ? 'w' : 'b', over: false, botOpponent: true, rated: false });
+  }
+  if (g.chess.turn() === g.botColor) scheduleBotMove(g);
+  return g;
+}
+function scheduleBotMove(g) {
+  if (!g || !g.botOpponent || g.status !== 'active') return;
+  const old = botMoveTimers.get(g.matchId);
+  if (old) clearTimeout(old);
+  const timer = setTimeout(() => {
+    botMoveTimers.delete(g.matchId);
+    if (g.status !== 'active' || g.chess.turn() !== g.botColor) return;
+    const legalMoves = g.chess.moves({ verbose: true });
+    if (!legalMoves.length) return;
+    // Lightweight material-aware choice with controlled variety; all moves remain server-validated.
+    const values = { p: 100, n: 310, b: 330, r: 500, q: 900, k: 0 };
+    const scored = legalMoves.map(m => {
+      let score = (m.captured ? values[m.captured] || 0 : 0) + (m.promotion ? 700 : 0);
+      if (m.san.includes('+')) score += 35;
+      if (m.san.includes('#')) score += 10000;
+      return { m, score };
+    }).sort((a,b) => b.score - a.score);
+    const pool = scored.slice(0, Math.min(4, scored.length));
+    const chosen = pool[crypto.randomInt(0, pool.length)].m;
+    const now = Date.now();
+    const flag = deductClock(g, now);
+    if (flag) return finishGame(g, flag.winner, 'timeout');
+    const move = g.chess.move({ from: chosen.from, to: chosen.to, promotion: chosen.promotion });
+    if (!move) return;
+    if (g.botColor === 'w') g.whiteMs += g.tc.incMs; else g.blackMs += g.tc.incMs;
+    g.seq += 1;
+    g.lastMove = { from: move.from, to: move.to, san: move.san, promotion: move.promotion || null };
+    g.turnStartedAtMs = now;
+    const statusObj = buildGameStatus(g.chess);
+    const base = serializeGame(g);
+    io.to(g.matchId).emit('game:update', base);
+    io.to(g.matchId).emit('match:moved', {
+      matchId: g.matchId, seq: g.seq, from: algToIdx(move.from), to: algToIdx(move.to),
+      piece: move.color === 'w' ? move.piece.toUpperCase() : move.piece.toLowerCase(),
+      cap: Boolean(move.captured), castle: move.flags.includes('k') ? 'K' : move.flags.includes('q') ? 'Q' : null,
+      promo: move.promotion || null, san: move.san, fen: base.fen,
+      whiteMs: base.whiteMs, blackMs: base.blackMs, by: g.botColor, status: statusObj
+    });
+    if (g.chess.isCheckmate()) return finishGame(g, g.botColor, 'checkmate');
+    if (g.chess.isStalemate()) return finishGame(g, null, 'stalemate');
+    if (g.chess.isThreefoldRepetition()) return finishGame(g, null, 'repetition');
+    if (g.chess.isInsufficientMaterial() || g.chess.isDraw()) return finishGame(g, null, 'draw');
+  }, 650 + crypto.randomInt(0, 1050));
+  botMoveTimers.set(g.matchId, timer);
+}
 const privateRooms = new Map(); // code -> { code, tc, colorPref, host: { socketId, uid, playerKey, username, rating }, createdAtMs }
 
 function idxToAlg(sq) {
@@ -1583,8 +1667,9 @@ function serializeGame(g) {
     turn: g.chess.turn(),
     whiteMs: Math.max(0, Math.round(g.whiteMs)),
     blackMs: Math.max(0, Math.round(g.blackMs)),
-    white: { uid: g.whiteUid, username: g.whiteName, rating: g.whiteRating },
-    black: { uid: g.blackUid, username: g.blackName, rating: g.blackRating },
+    white: { uid: g.whiteUid, username: g.whiteName, rating: g.whiteRating, isBot: Boolean(g.botOpponent && g.botColor === 'w') },
+    black: { uid: g.blackUid, username: g.blackName, rating: g.blackRating, isBot: Boolean(g.botOpponent && g.botColor === 'b') },
+    botOpponent: Boolean(g.botOpponent), rated: !g.botOpponent,
     timeControl: g.tc.label,
     status: g.status,
     winner: g.winner,
@@ -1638,6 +1723,7 @@ function deductClock(g, nowMs) {
 async function finishGame(g, winnerColor, reason) {
   if (g.status === 'ended') return;
   g.status = 'ended';
+  const botTimer = botMoveTimers.get(g.matchId); if (botTimer) clearTimeout(botTimer); botMoveTimers.delete(g.matchId);
   g.winner = winnerColor || null;
   g.reason = sanitizeText(reason, 64);
   if (g.disconnectTimers.w) { clearTimeout(g.disconnectTimers.w); g.disconnectTimers.w = null; }
@@ -1648,15 +1734,15 @@ async function finishGame(g, winnerColor, reason) {
   let whiteDelta = 0;
   let blackDelta = 0;
   const eligibleForRewards = g.seq >= MIN_PLIES_FOR_REWARD;
-  const rewardsSkipped = !eligibleForRewards;
+  const rewardsSkipped = Boolean(g.botOpponent) || !eligibleForRewards;
   const rewardsSkipReason = rewardsSkipped
-    ? `Game ended too early (${g.seq}/${MIN_PLIES_FOR_REWARD} plies minimum for Elo, coins, and mission progress).`
+    ? (g.botOpponent ? 'AI practice games do not affect Elo, coins, or missions.' : `Game ended too early (${g.seq}/${MIN_PLIES_FOR_REWARD} plies minimum for Elo, coins, and mission progress).`)
     : null;
   const payload = serializeGame(g);
 
   // Authoritative Firestore persistence + Elo/XP/coin/mission update for eligible rated games
   try {
-    if (eligibleForRewards && g.whiteKey && g.blackKey && g.whiteUid && g.blackUid && g.whiteUid !== g.blackUid) {
+    if (!g.botOpponent && eligibleForRewards && g.whiteKey && g.blackKey && g.whiteUid && g.blackUid && g.whiteUid !== g.blackUid) {
       const scoreW = winnerColor === 'w' ? 1 : winnerColor === 'b' ? 0 : 0.5;
       const isCheckmate = g.reason === 'checkmate';
       const { dayKey, weekKey } = getPeriodKeys(new Date());
@@ -1901,6 +1987,7 @@ io.on('connection', (socket) => {
     if (g.chess.isThreefoldRepetition()) return finishGame(g, null, 'repetition');
     if (g.chess.isInsufficientMaterial()) return finishGame(g, null, 'insufficient material');
     if (g.chess.isDraw()) return finishGame(g, null, 'draw');
+    if (g.botOpponent && g.chess.turn() === g.botColor) scheduleBotMove(g);
   }
 
   socket.on('queue:join', async (payload = {}) => {
@@ -1931,6 +2018,8 @@ io.on('connection', (socket) => {
     }
     matchmakingQueues.set(tc.label, q);
     if (opp) {
+      const ownTimer = botFallbackTimers.get(socket.id); if (ownTimer) clearTimeout(ownTimer); botFallbackTimers.delete(socket.id);
+      const oppTimer = botFallbackTimers.get(opp.socketId); if (oppTimer) clearTimeout(oppTimer); botFallbackTimers.delete(opp.socketId);
       const whiteFirst = crypto.randomInt(0, 2) === 0;
       await createAuthoritativeGame(
         opp,
@@ -1943,10 +2032,23 @@ io.on('connection', (socket) => {
       matchmakingQueues.set(tc.label, q);
       socket.emit('queue:waiting', { timeControl: tc.label });
       socket.emit('queue:searching', { tc: tc.label });
+      const priorBotTimer = botFallbackTimers.get(socket.id);
+      if (priorBotTimer) clearTimeout(priorBotTimer);
+      const fallbackTimer = setTimeout(() => {
+        botFallbackTimers.delete(socket.id);
+        const currentQueue = matchmakingQueues.get(tc.label) || [];
+        const idx = currentQueue.findIndex(p => p.socketId === socket.id && p.uid === socket.user.uid);
+        if (idx < 0 || !io.sockets.sockets.get(socket.id)) return;
+        const [human] = currentQueue.splice(idx, 1);
+        matchmakingQueues.set(tc.label, currentQueue);
+        createBotGame(human, tc);
+      }, 10000);
+      botFallbackTimers.set(socket.id, fallbackTimer);
     }
   });
 
   socket.on('queue:cancel', () => {
+    const botTimer = botFallbackTimers.get(socket.id); if (botTimer) clearTimeout(botTimer); botFallbackTimers.delete(socket.id);
     for (const [k, q] of matchmakingQueues.entries()) {
       matchmakingQueues.set(k, q.filter((p) => p.socketId !== socket.id && p.uid !== socket.user.uid));
     }
@@ -2091,6 +2193,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    const botTimer = botFallbackTimers.get(socket.id); if (botTimer) clearTimeout(botTimer); botFallbackTimers.delete(socket.id);
     const uSet = activeSocketsByUid.get(socket.user.uid);
     if (uSet) {
       uSet.delete(socket.id);
